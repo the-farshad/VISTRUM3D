@@ -26,7 +26,7 @@ const P = "cell:principal_stress";
 const E = "cell:effective_stress";
 
 export const QUANTITIES: Quantity[] = [
-  { key: "group", label: "zone group", field: "cell:group", categorical: true, value: (v, i) => v[i] },
+  { key: "group", label: "cell group", field: "cell:group", categorical: true, value: (v, i) => v[i] },
   { key: "material", label: "material", field: "cell:material", categorical: true, value: (v, i) => v[i] },
   { key: "state", label: "plastic state", field: "cell:state", categorical: true, value: (v, i) => stateCategory(v[i]) },
   ...vec("displacement", "m", "point"),
@@ -77,8 +77,8 @@ export const PREVIEW_QUANTITIES: Quantity[] = [
   QUANTITIES[1],
   { key: "fixity", label: "fixed components", field: "point:fixity", categorical: true, value: (v, i) => v[i] },
   { key: "pressure", label: "face pressure", field: "point:pressure", unit: "Pa", value: (v, i) => v[i] },
-  { key: "sel_zones", label: "zones in the range", field: "cell:selected", categorical: true, value: (v, i) => v[i] },
-  { key: "sel_points", label: "grid points in the range", field: "point:selected", categorical: true, value: (v, i) => v[i] },
+  { key: "sel_cells", label: "cells in the region", field: "cell:selected", categorical: true, value: (v, i) => v[i] },
+  { key: "sel_points", label: "nodes in the region", field: "point:selected", categorical: true, value: (v, i) => v[i] },
   ...QUANTITIES.filter((q) => ["szz", "sxx", "syy", "pp", "temp"].includes(q.key)).map((q) => (q.key.startsWith("s") ? { ...q, label: `initial ${q.label}` } : q)),
 ];
 
@@ -88,7 +88,7 @@ const larger = (v: Float32Array, i: number) => (Math.abs(v[2 * i]) >= Math.abs(v
 
 /** Quantities of structural elements (lines and triangles). */
 export const STRUCTURE_QUANTITIES: Quantity[] = [
-  // From category 1: the first colors differ from the gray of the zones.
+  // From category 1: the first colors differ from the gray of the cells.
   { key: "structure", label: "structure", field: "cell:structure", categorical: true, value: (v, i) => v[i] + 1 },
   { key: "axial", label: "axial force", field: "cell:axial_force", unit: "N", value: (v, i) => v[i] },
   { key: "shear", label: "shear force", field: "cell:shear_force", unit: "N", value: (v, i) => Math.hypot(v[2 * i], v[2 * i + 1]) },
@@ -124,7 +124,7 @@ export const INTERFACE_QUANTITIES: Quantity[] = [
 
 /** Fixity bits (1 x, 2 y, 4 z) by value. */
 export const FIXITY_LABELS = ["free", "x", "y", "x y", "z", "x z", "y z", "x y z"];
-export const RANGE_LABELS = ["outside", "in the range"];
+export const REGION_LABELS = ["outside", "in the region"];
 
 export const INTERFACE_LABELS = ["elastic", "slipping now", "open now", "slipped in the past", "opened in the past"];
 
@@ -153,8 +153,8 @@ export const STATE_LABELS = [
 ];
 
 /** Plastic state bits (1 shear now, 2 tension now, 4 shear past, 8 tension
- * past; on the weak plane of ubiquitous joints 16 slip now, 32 opening now,
- * 64 slip past, 128 opening past; on the cap of the double-yield model 256
+ * past; on the plane of the weak-plane model 16 slip now, 32 opening now,
+ * 64 slip past, 128 opening past; on the cap of the mohr-coulomb-cap model 256
  * now, 512 past) to a category. */
 export function stateCategory(bits: number): number {
   if (bits & 1) return 1;
@@ -221,7 +221,7 @@ export function colormap(name: string, t: number, bands = 0): [number, number, n
   return stops[stops.length - 1][1];
 }
 
-/** Distinct colors for categories (zone groups, materials, states). */
+/** Distinct colors for categories (cell groups, materials, states). */
 export const CATEGORY_COLORS: [number, number, number][] = [
   [0.75, 0.75, 0.72],
   [0.86, 0.33, 0.25],

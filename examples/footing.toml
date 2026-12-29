@@ -2,19 +2,19 @@
 # The footing is pushed down at constant velocity. The footing pressure
 # levels off at the Prandtl limit, q = (2 + pi) c = 514 kPa for c = 100 kPa.
 # Half of the problem is modeled (symmetry plane x = 0); the footing
-# half-width is 0.5 m and the slice is one zone thick in y.
+# half-width is 0.5 m and the slice is one cell thick in y.
 #
-# Pressure from the recorded force: the edge grid point at x = 0.5 also
-# carries load from half of the next zone, so compare
+# Pressure from the recorded force: the edge node at x = 0.5 also
+# carries load from half of the next cell, so compare
 # footing_fz / ((0.5 + dx/2) * 0.25) with the Prandtl value (dx = 0.25 m).
-# The curve approaches 5.1-5.2 c; finer zones give a sharper footing edge.
+# The curve approaches 5.1-5.2 c; finer cells give a sharper footing edge.
 title = "Strip footing bearing capacity"
 
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [5.0, 0.25, 5.0]
-zones = [20, 1, 20]
+cells = [20, 1, 20]
 
 [[material]]
 name = "clay"
@@ -27,17 +27,17 @@ friction = 0.0
 [history]
 interval = 250
 points = [[0.0, 0.0, 5.0]]
-forces = [{ name = "footing", range = { x = [0.0, 0.5], z = [5.0, 5.0] } }]
+forces = [{ name = "footing", region = { x = [0.0, 0.5], z = [5.0, 5.0] } }]
 
 [[stage]]
 name = "load"
 assign = [{ material = "clay" }]
 fix = [
-  { range = { z = [0.0, 0.0] }, dof = "xyz" },
-  { range = { x = [0.0, 0.0] }, dof = "x" },
-  { range = { x = [5.0, 5.0] }, dof = "x" },
-  { range = { y = [0.0, 0.0] }, dof = "y" },
-  { range = { y = [0.25, 0.25] }, dof = "y" },
-  { range = { x = [0.0, 0.5], z = [5.0, 5.0] }, dof = "xz", velocity = [0.0, 0.0, -2.0e-6] },
+  { region = { z = [0.0, 0.0] }, dof = "xyz" },
+  { region = { x = [0.0, 0.0] }, dof = "x" },
+  { region = { x = [5.0, 5.0] }, dof = "x" },
+  { region = { y = [0.0, 0.0] }, dof = "y" },
+  { region = { y = [0.25, 0.25] }, dof = "y" },
+  { region = { x = [0.0, 0.5], z = [5.0, 5.0] }, dof = "xz", velocity = [0.0, 0.0, -2.0e-6] },
 ]
 solve = { steps = 20000 }

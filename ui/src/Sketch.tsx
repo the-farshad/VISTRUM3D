@@ -16,7 +16,7 @@ interface Box {
 
 interface Block {
   corners: number[];
-  zones: number[];
+  cells: number[];
   ratio: number[];
   group: string;
 }
@@ -28,7 +28,7 @@ interface Arc {
 const nums = (v: unknown, n: number): number[] | null =>
   Array.isArray(v) && v.length === n && v.every((x) => typeof x === "number") ? (v as number[]) : null;
 
-/** Parameters 0..1 of the points splitting a side into n zones growing by
+/** Parameters 0..1 of the points splitting a side into n cells growing by
  * `ratio` (as the solver splits them). */
 function split(n: number, ratio: number): number[] {
   const sizes = Array.from({ length: n }, (_, i) => ratio ** i);
@@ -69,7 +69,7 @@ const HELP: Record<Mode, string> = {
 };
 
 /** A drawing of an extrusion's cross-section (the x-z plane, z up): points,
- * blocks with their zones, and circular sides. Edits go to the model text
+ * blocks with their cells, and circular sides. Edits go to the model text
  * at `path` (the mesh table). */
 export default function Sketch({ mesh, path, edit }: { mesh: Obj; path: (string | number)[]; edit: (e: Edit[]) => void }) {
   const points = useMemo(() => ((mesh.points as unknown[] | undefined) ?? []).map((p) => (nums(p, 2) ?? [0, 0]) as P2), [mesh.points]);
@@ -77,7 +77,7 @@ export default function Sketch({ mesh, path, edit }: { mesh: Obj; path: (string 
     (): Block[] =>
       ((mesh.blocks as Obj[] | undefined) ?? []).map((b) => ({
         corners: nums(b.corners, 4) ?? [],
-        zones: nums(b.zones, 2) ?? [1, 1],
+        cells: nums(b.cells, 2) ?? [1, 1],
         ratio: nums(b.ratio, 2) ?? [1, 1],
         group: typeof b.group === "string" ? b.group : "default",
       })),
@@ -137,13 +137,13 @@ export default function Sketch({ mesh, path, edit }: { mesh: Obj; path: (string 
     const a = arcOf(p, q);
     return split(n, ratio).map((t) => along(pts[p], pts[q], a?.center, t));
   };
-  // Zone lines of each block: its sides split into its zones and the
+  // Cell lines of each block: its sides split into its cells and the
   // inside interpolated from them (as the solver makes them).
   const grids = useMemo(() => {
     return blocks.map((b) => {
       const c = b.corners;
       if (c.length !== 4 || c.some((k) => k < 0 || k >= pts.length)) return null;
-      const [nu, nv] = b.zones.map((n) => Math.max(1, Math.min(200, Math.round(n))));
+      const [nu, nv] = b.cells.map((n) => Math.max(1, Math.min(200, Math.round(n))));
       const [ru, rv] = b.ratio;
       const bottom = side(c[0], c[1], nu, ru), top = side(c[3], c[2], nu, ru), left = side(c[0], c[3], nv, rv), right = side(c[1], c[2], nv, rv);
       const param = (s: P2[]) => {
@@ -205,7 +205,7 @@ export default function Sketch({ mesh, path, edit }: { mesh: Obj; path: (string 
       setPicked([]);
       const n = Math.max(1, Math.round(Math.hypot(pts[next[1]][0] - pts[next[0]][0], pts[next[1]][1] - pts[next[0]][1]) / step / 2));
       const m = Math.max(1, Math.round(Math.hypot(pts[next[2]][0] - pts[next[1]][0], pts[next[2]][1] - pts[next[1]][1]) / step / 2));
-      edit([{ op: "push", path: [...path, "blocks"], value: `{ corners = [${next.join(", ")}], zones = [${n}, ${m}] }` }]);
+      edit([{ op: "push", path: [...path, "blocks"], value: `{ corners = [${next.join(", ")}], cells = [${n}, ${m}] }` }]);
     } else if (mode === "arc") {
       if (picked.length < 2) {
         if (hit >= 0 && !picked.includes(hit)) setPicked([...picked, hit]);
@@ -332,7 +332,7 @@ export default function Sketch({ mesh, path, edit }: { mesh: Obj; path: (string 
         ))}
         <span className="muted">
           {" "}
-          {blocks.length} blocks, {blocks.reduce((s, b) => s + b.zones[0] * b.zones[1], 0)} zones per layer
+          {blocks.length} blocks, {blocks.reduce((s, b) => s + b.cells[0] * b.cells[1], 0)} cells per layer
         </span>
       </div>
     </div>

@@ -1,9 +1,9 @@
 //! Meshes drawn as a cross-section and extruded (`[mesh] type =
-//! "extrusion"`): quadrilateral blocks of zones between points of the x-z
+//! "extrusion"`): quadrilateral blocks of cells between points of the x-z
 //! plane, with straight or circular sides, extruded along y.
 //!
-//! Each side of a block is split into its zones (with a size ratio between
-//! consecutive zones); blocks that share a side share its grid points, so
+//! Each side of a block is split into its cells (with a size ratio between
+//! consecutive cells); blocks that share a side share its nodes, so
 //! they must split it alike. The inside of a block follows its four sides
 //! (transfinite interpolation).
 
@@ -11,10 +11,10 @@ use std::collections::HashMap;
 
 use anyhow::{Result, ensure};
 
-use crate::mesh::{Mesh, ZoneType};
+use crate::mesh::{Mesh, CellType};
 use crate::model::{Extrude, SketchArc, SketchBlock};
 
-/// Parameters 0..1 of the n + 1 points splitting a side into n zones whose
+/// Parameters 0..1 of the n + 1 points splitting a side into n cells whose
 /// sizes grow by `ratio` from the start.
 fn split(n: usize, ratio: f64) -> Vec<f64> {
     let sizes: Vec<f64> = (0..n).map(|i| ratio.powi(i as i32)).collect();
@@ -27,7 +27,7 @@ fn split(n: usize, ratio: f64) -> Vec<f64> {
     t
 }
 
-/// The grid points of a side, with the zones and ratio that made them and
+/// The nodes of a side, with the cells and ratio that made them and
 /// the block.
 type SideSplit = (Vec<[f64; 2]>, usize, f64, usize);
 
@@ -62,7 +62,7 @@ impl Side {
 /// sides in `arcs` circular, extruded along y.
 pub fn extrusion(points: &[[f64; 2]], blocks: &[SketchBlock], arcs: &[SketchArc], extrude: &Extrude) -> Result<Mesh> {
     ensure!(!blocks.is_empty(), "the extrusion has no blocks");
-    ensure!(extrude.zones > 0 && extrude.y[1] > extrude.y[0], "extrude needs zones > 0 and y = [from, to] with to > from");
+    ensure!(extrude.cells > 0 && extrude.y[1] > extrude.y[0], "extrude needs cells > 0 and y = [from, to] with to > from");
     ensure!(extrude.ratio > 0.0, "extrude ratio must be positive");
     let np = points.len();
     let mut centers: HashMap<(usize, usize), [f64; 2]> = HashMap::new();
@@ -74,19 +74,19 @@ pub fn extrusion(points: &[[f64; 2]], blocks: &[SketchBlock], arcs: &[SketchArc]
         centers.insert((p.min(q), p.max(q)), a.center);
     }
     // The points of each side, from its lower to its higher point index,
-    // with the zones and ratio that made them (and the block).
+    // with the cells and ratio that made them (and the block).
     let mut sides: HashMap<(usize, usize), SideSplit> = HashMap::new();
     let mut nodes: Vec<[f64; 2]> = points.to_vec();
     for (bi, b) in blocks.iter().enumerate() {
         let c = b.corners;
         ensure!(c.iter().all(|&p| p < np), "block {}: corners must be points of the sketch", bi + 1);
         ensure!((0..4).all(|i| (i + 1..4).all(|j| c[i] != c[j])), "block {}: corners must differ", bi + 1);
-        ensure!(b.zones.iter().all(|&n| n > 0) && b.ratio.iter().all(|&r| r > 0.0), "block {}: zones and ratio must be positive", bi + 1);
+        ensure!(b.cells.iter().all(|&n| n > 0) && b.ratio.iter().all(|&r| r > 0.0), "block {}: cells and ratio must be positive", bi + 1);
         // Sides 0 (c0 to c1) and 2 (c3 to c2) along u, 1 (c1 to c2) and 3
         // (c0 to c3) along v.
         let ends = [(c[0], c[1], 0), (c[1], c[2], 1), (c[3], c[2], 0), (c[0], c[3], 1)];
         for &(p, q, dir) in &ends {
-            let (n, r) = (b.zones[dir], b.ratio[dir]);
+            let (n, r) = (b.cells[dir], b.ratio[dir]);
             let key = (p.min(q), p.max(q));
             // The ratio from the lower point index.
             let r_low = if p < q { r } else { 1.0 / r };
@@ -97,7 +97,7 @@ pub fn extrusion(points: &[[f64; 2]], blocks: &[SketchBlock], arcs: &[SketchArc]
             });
             ensure!(
                 entry.1 == n && (entry.2 / r_low - 1.0).abs() < 1e-12,
-                "blocks {} and {} share the side between points {} and {} but split it differently (zones and ratio along it must match)",
+                "blocks {} and {} share the side between points {} and {} but split it differently (cells and ratio along it must match)",
                 entry.3 + 1,
                 bi + 1,
                 key.0,
@@ -105,7 +105,7 @@ pub fn extrusion(points: &[[f64; 2]], blocks: &[SketchBlock], arcs: &[SketchArc]
             );
         }
     }
-    // Grid points inside the sides: once per side.
+    // Nodes inside the sides: once per side.
     let mut side_ids: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
     let mut keys: Vec<&(usize, usize)> = sides.keys().collect();
     keys.sort_unstable();
@@ -126,11 +126,11 @@ pub fn extrusion(points: &[[f64; 2]], blocks: &[SketchBlock], arcs: &[SketchArc]
         }
         ids
     };
-    // Each block's grid: (nu + 1) x (nv + 1) grid points.
+    // Each block's grid: (nu + 1) x (nv + 1) nodes.
     let mut cells: Vec<(usize, Vec<usize>, usize, usize)> = Vec::new();
     for (bi, b) in blocks.iter().enumerate() {
         let c = b.corners;
-        let [nu, nv] = b.zones;
+        let [nu, nv] = b.cells;
         let (bottom, right, top, left) = (side_points(c[0], c[1]), side_points(c[1], c[2]), side_points(c[3], c[2]), side_points(c[0], c[3]));
         let param = |ids: &[usize]| -> Vec<f64> {
             let mut s = vec![0.0];
@@ -180,8 +180,8 @@ pub fn extrusion(points: &[[f64; 2]], blocks: &[SketchBlock], arcs: &[SketchArc]
         cells.push((bi, ids, nu, nv));
     }
     // Extrude.
-    let ys: Vec<f64> = split(extrude.zones, extrude.ratio).iter().map(|&t| extrude.y[0] + t * (extrude.y[1] - extrude.y[0])).collect();
-    // Only the grid points of blocks (points of the sketch that no block
+    let ys: Vec<f64> = split(extrude.cells, extrude.ratio).iter().map(|&t| extrude.y[0] + t * (extrude.y[1] - extrude.y[0])).collect();
+    // Only the nodes of blocks (points of the sketch that no block
     // uses are left out).
     let mut index = vec![usize::MAX; nodes.len()];
     let mut kept = Vec::new();
@@ -205,7 +205,7 @@ pub fn extrusion(points: &[[f64; 2]], blocks: &[SketchBlock], arcs: &[SketchArc]
         let g = m.group_index(b.group.as_deref().unwrap_or("default"));
         let c = b.corners;
         let area: f64 = (0..4).map(|k| nodes[c[k]][0] * nodes[c[(k + 1) % 4]][1] - nodes[c[(k + 1) % 4]][0] * nodes[c[k]][1]).sum();
-        for k in 0..extrude.zones {
+        for k in 0..extrude.cells {
             for j in 0..nv {
                 for i in 0..nu {
                     let q = |i: usize, j: usize| ids[i + (nu + 1) * j];
@@ -215,7 +215,7 @@ pub fn extrusion(points: &[[f64; 2]], blocks: &[SketchBlock], arcs: &[SketchArc]
                     }
                     let at = |n: usize, l: usize| (l * n2 + index[n]) as u64;
                     let hex = [at(f[0], k), at(f[1], k), at(f[2], k), at(f[3], k), at(f[0], k + 1), at(f[1], k + 1), at(f[2], k + 1), at(f[3], k + 1)];
-                    m.push_zone(ZoneType::Hex, &hex, g);
+                    m.push_cell(CellType::Hex, &hex, g);
                 }
             }
         }
@@ -228,15 +228,15 @@ pub fn extrusion(points: &[[f64; 2]], blocks: &[SketchBlock], arcs: &[SketchArc]
 mod tests {
     use super::*;
 
-    fn block(corners: [usize; 4], zones: [usize; 2]) -> SketchBlock {
-        SketchBlock { corners, zones, ratio: [1.0, 1.0], group: None }
+    fn block(corners: [usize; 4], cells: [usize; 2]) -> SketchBlock {
+        SketchBlock { corners, cells, ratio: [1.0, 1.0], group: None }
     }
 
-    const EXTRUDE: Extrude = Extrude { y: [0.0, 2.0], zones: 2, ratio: 1.0 };
+    const EXTRUDE: Extrude = Extrude { y: [0.0, 2.0], cells: 2, ratio: 1.0 };
 
-    /// Signed volume of a hexahedron's corner at grid point 0.
+    /// Signed volume of a hexahedron's corner at node 0.
     fn corner_volume(m: &Mesh, z: usize) -> f64 {
-        let p = |k: usize| m.nodes[m.zone_nodes[z][k] as usize];
+        let p = |k: usize| m.nodes[m.cell_nodes[z][k] as usize];
         let d = |k: usize| [0, 1, 2].map(|a| p(k)[a] - p(0)[a]);
         let (a, b, c) = (d(1), d(3), d(4));
         a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])
@@ -248,9 +248,9 @@ mod tests {
         // block uses, which is left out).
         let pts = [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [0.0, 1.0], [1.0, 1.0], [2.0, 1.0], [5.0, 5.0]];
         let m = extrusion(&pts, &[block([0, 1, 4, 3], [2, 3]), block([1, 4, 5, 2], [3, 2])], &[], &EXTRUDE).unwrap();
-        assert_eq!(m.zone_count(), 2 * 6 * 2);
+        assert_eq!(m.cell_count(), 2 * 6 * 2);
         assert_eq!(m.nodes.len(), 5 * 4 * 3);
-        assert!((0..m.zone_count()).all(|z| corner_volume(&m, z) > 0.0));
+        assert!((0..m.cell_count()).all(|z| corner_volume(&m, z) > 0.0));
         // A shared side split differently is refused.
         let e = extrusion(&pts, &[block([0, 1, 4, 3], [2, 3]), block([1, 2, 5, 4], [2, 2])], &[], &EXTRUDE).unwrap_err();
         assert!(e.to_string().contains("split it differently"), "{e}");
@@ -261,13 +261,13 @@ mod tests {
         // A quarter ring between radii 1 and 2.
         let pts = [[1.0, 0.0], [2.0, 0.0], [0.0, 2.0], [0.0, 1.0]];
         let arcs = [SketchArc { points: [1, 2], center: [0.0, 0.0] }, SketchArc { points: [0, 3], center: [0.0, 0.0] }];
-        let m = extrusion(&pts, &[SketchBlock { corners: [0, 1, 2, 3], zones: [4, 8], ratio: [1.2, 1.0], group: Some("ring".into()) }], &arcs, &EXTRUDE).unwrap();
+        let m = extrusion(&pts, &[SketchBlock { corners: [0, 1, 2, 3], cells: [4, 8], ratio: [1.2, 1.0], group: Some("ring".into()) }], &arcs, &EXTRUDE).unwrap();
         let r: Vec<f64> = m.nodes.iter().map(|p| p[0].hypot(p[2])).collect();
         assert_eq!(r.iter().filter(|&&r| (r - 1.0).abs() < 1e-12).count(), 9 * 3);
         assert_eq!(r.iter().filter(|&&r| (r - 2.0).abs() < 1e-12).count(), 9 * 3);
-        assert!((0..m.zone_count()).all(|z| corner_volume(&m, z) > 0.0));
+        assert!((0..m.cell_count()).all(|z| corner_volume(&m, z) > 0.0));
         assert_eq!(m.group_names, ["ring"]);
-        // Radial zone sizes grow by 1.2.
+        // Radial cell sizes grow by 1.2.
         let mut radii: Vec<f64> = r.iter().copied().filter(|r| (r - 1.0).abs() > 1e-9).collect();
         radii.sort_by(f64::total_cmp);
         radii.dedup_by(|a, b| (*a - *b).abs() < 1e-9);

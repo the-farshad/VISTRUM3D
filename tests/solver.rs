@@ -3,7 +3,7 @@
 use vistrum::comm::Serial;
 use vistrum::device::{State, ffi};
 use vistrum::model::Model;
-use vistrum::output::zone_stress;
+use vistrum::output::cell_stress;
 use vistrum::solver::{DeviceChoice, Options, Simulation};
 
 fn out_dir(name: &str) -> std::path::PathBuf {
@@ -55,10 +55,10 @@ fn gpu_available() -> bool {
 
 const COLUMN: &str = r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 10.0]
-zones = [1, 1, 20]
+cells = [1, 1, 20]
 [settings]
 gravity = [0.0, 0.0, -9.81]
 [[material]]
@@ -71,11 +71,11 @@ poisson = 0.25
 name = "gravity"
 assign = [{ material = "soil" }]
 fix = [
-  { range = { z = [0.0, 0.0] }, dof = "xyz" },
-  { range = { x = [0.0, 0.0] }, dof = "x" },
-  { range = { x = [1.0, 1.0] }, dof = "x" },
-  { range = { y = [0.0, 0.0] }, dof = "y" },
-  { range = { y = [1.0, 1.0] }, dof = "y" },
+  { region = { z = [0.0, 0.0] }, dof = "xyz" },
+  { region = { x = [0.0, 0.0] }, dof = "x" },
+  { region = { x = [1.0, 1.0] }, dof = "x" },
+  { region = { y = [0.0, 0.0] }, dof = "y" },
+  { region = { y = [1.0, 1.0] }, dof = "y" },
 ]
 solve = { ratio = 1.0e-7 }
 "#;
@@ -85,9 +85,9 @@ fn check_column(sim: &Simulation, st: &State) {
     let (k, sh) = (1.0e8 / 1.5, 1.0e8 / 2.5);
     let m = k + 4.0 * sh / 3.0;
     let nu = 0.25;
-    for lz in 0..sim.part.zone_count() {
+    for lz in 0..sim.part.cell_count() {
         let z = sim.part.centroid(lz)[2];
-        let s = zone_stress(sim, st, lz);
+        let s = cell_stress(sim, st, lz);
         let szz = -rho * g * (h - z);
         assert!(
             (s[2] - szz).abs() < 1e-3 * rho * g * h,
@@ -138,10 +138,10 @@ fn triaxial_steps(p: f64, steps: usize) -> String {
     format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 2.0]
-zones = [2, 2, 4]
+cells = [2, 2, 4]
 [[material]]
 name = "rock"
 model = "mohr-coulomb"
@@ -154,21 +154,21 @@ tension = 1.0e10
 name = "confine"
 assign = [{{ material = "rock" }}]
 fix = [
-  {{ range = {{ z = [0.0, 0.0] }}, dof = "z" }},
-  {{ range = {{ x = [0.0, 0.0], y = [0.0, 0.0], z = [0.0, 0.0] }}, dof = "xy" }},
-  {{ range = {{ x = [1.0, 1.0], y = [0.0, 0.0], z = [0.0, 0.0] }}, dof = "y" }},
+  {{ region = {{ z = [0.0, 0.0] }}, dof = "z" }},
+  {{ region = {{ x = [0.0, 0.0], y = [0.0, 0.0], z = [0.0, 0.0] }}, dof = "xy" }},
+  {{ region = {{ x = [1.0, 1.0], y = [0.0, 0.0], z = [0.0, 0.0] }}, dof = "y" }},
 ]
 pressure = [
-  {{ range = {{ x = [0.0, 0.0] }}, value = {p} }},
-  {{ range = {{ x = [1.0, 1.0] }}, value = {p} }},
-  {{ range = {{ y = [0.0, 0.0] }}, value = {p} }},
-  {{ range = {{ y = [1.0, 1.0] }}, value = {p} }},
-  {{ range = {{ z = [2.0, 2.0] }}, value = {p} }},
+  {{ region = {{ x = [0.0, 0.0] }}, value = {p} }},
+  {{ region = {{ x = [1.0, 1.0] }}, value = {p} }},
+  {{ region = {{ y = [0.0, 0.0] }}, value = {p} }},
+  {{ region = {{ y = [1.0, 1.0] }}, value = {p} }},
+  {{ region = {{ z = [2.0, 2.0] }}, value = {p} }},
 ]
 solve = {{ ratio = 1.0e-7 }}
 [[stage]]
 name = "compress"
-fix = [{{ range = {{ z = [2.0, 2.0] }}, dof = "z", velocity = [0.0, 0.0, -2.0e-6] }}]
+fix = [{{ region = {{ z = [2.0, 2.0] }}, dof = "z", velocity = [0.0, 0.0, -2.0e-6] }}]
 solve = {{ steps = {steps} }}
 "#
     )
@@ -179,14 +179,14 @@ fn check_triaxial(p: f64, device: DeviceChoice, name: &str) {
     let nphi = 3.0f64; // (1 + sin 30) / (1 - sin 30)
     let expected = -(nphi * p + 2.0 * 1.0e5 * nphi.sqrt());
     let mut avg = 0.0;
-    for lz in 0..sim.part.zone_count() {
-        avg += zone_stress(&sim, &st, lz)[2];
+    for lz in 0..sim.part.cell_count() {
+        avg += cell_stress(&sim, &st, lz)[2];
         assert!(
             st.zstate[lz] & 1 != 0,
-            "zone {lz} should be yielding in shear"
+            "cell {lz} should be yielding in shear"
         );
     }
-    avg /= sim.part.zone_count() as f64;
+    avg /= sim.part.cell_count() as f64;
     assert!(
         (avg - expected).abs() < 0.01 * expected.abs(),
         "axial stress {avg} vs {expected}"
@@ -270,10 +270,10 @@ fn footing(p: f64, max_steps: usize) -> String {
     format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [5.0, 0.25, 5.0]
-zones = [20, 1, 20]
+cells = [20, 1, 20]
 [[material]]
 name = "clay"
 model = "mohr-coulomb"
@@ -285,13 +285,13 @@ friction = 0.0
 name = "load"
 assign = [{{ material = "clay" }}]
 fix = [
-  {{ range = {{ z = [0.0, 0.0] }}, dof = "xyz" }},
-  {{ range = {{ x = [0.0, 0.0] }}, dof = "x" }},
-  {{ range = {{ x = [5.0, 5.0] }}, dof = "x" }},
-  {{ range = {{ y = [0.0, 0.0] }}, dof = "y" }},
-  {{ range = {{ y = [0.25, 0.25] }}, dof = "y" }},
+  {{ region = {{ z = [0.0, 0.0] }}, dof = "xyz" }},
+  {{ region = {{ x = [0.0, 0.0] }}, dof = "x" }},
+  {{ region = {{ x = [5.0, 5.0] }}, dof = "x" }},
+  {{ region = {{ y = [0.0, 0.0] }}, dof = "y" }},
+  {{ region = {{ y = [0.25, 0.25] }}, dof = "y" }},
 ]
-pressure = [{{ range = {{ x = [0.0, 0.5], z = [5.0, 5.0] }}, value = {p} }}]
+pressure = [{{ region = {{ x = [0.0, 0.5], z = [5.0, 5.0] }}, value = {p} }}]
 solve = {{ ratio = 1.0e-5, max_steps = {max_steps} }}
 "#
     )
@@ -332,7 +332,7 @@ fn footing_holds_below_and_fails_above_prandtl_load() {
 }
 
 #[test]
-fn zone_decompositions_fill_the_zone() {
+fn cell_decompositions_fill_the_cell() {
     // Unit hexahedron, tetrahedron, wedge and pyramid in VTK node order.
     let hex = [
         [0., 0., 0.],
@@ -412,7 +412,7 @@ fn mohr_coulomb_return_lands_on_the_yield_surface() {
     assert!(fs.abs() < 1e-6 * 1.0e5, "yield function after return: {fs}");
 }
 
-/// Zone shapes for the Gmsh meshes written by the tests.
+/// Cell shapes for the Gmsh meshes written by the tests.
 #[derive(Clone, Copy, Debug)]
 enum Shape {
     Hex,
@@ -423,9 +423,9 @@ enum Shape {
 
 /// MSH 2.2 text of the box [0, size] with `n` cells per axis. Each cell is a
 /// hexahedron, 6 tetrahedra, 2 wedges or 6 pyramids (around a center point).
-/// Interior grid points move by up to `distort` times the cell size, so the
-/// zones are irregular while the box faces stay plane. Zones form the
-/// physical volume "soil"; the grid points on the top face form "top".
+/// Interior nodes move by up to `distort` times the cell size, so the
+/// cells are irregular while the box faces stay plane. Cells form the
+/// physical volume "soil"; the nodes on the top face form "top".
 fn box_msh(size: [f64; 3], n: [usize; 3], shape: Shape, distort: f64) -> String {
     let [nx, ny, nz] = n;
     let h = [
@@ -482,7 +482,7 @@ fn box_msh(size: [f64; 3], n: [usize; 3], shape: Shape, distort: f64) -> String 
                         }
                         pts.push(ctr);
                         let apex = pts.len() - 1;
-                        for f in vistrum::mesh::ZoneType::Hex.faces() {
+                        for f in vistrum::mesh::CellType::Hex.faces() {
                             // Base ordered so that its normal points to the apex.
                             let mut base: Vec<usize> = f.iter().rev().map(|&q| hex[q]).collect();
                             base.push(apex);
@@ -533,7 +533,7 @@ fn gmsh_model(name: &str, msh: &str) -> (std::path::PathBuf, String) {
 }
 
 #[test]
-fn every_zone_shape_matches_the_elastic_column() {
+fn every_cell_shape_matches_the_elastic_column() {
     let body = COLUMN.split_once("[settings]").unwrap().1;
     for shape in [Shape::Hex, Shape::Tet, Shape::Wedge, Shape::Pyramid] {
         let name = format!("column_{shape:?}");
@@ -544,9 +544,9 @@ fn every_zone_shape_matches_the_elastic_column() {
         // (not of its own centroid), so compare layer averages.
         let (rho, g, h, dz) = (2000.0, 9.81, 10.0, 0.5);
         let mut layers = vec![(0.0, 0.0, 0usize); 20];
-        for lz in 0..sim.part.zone_count() {
+        for lz in 0..sim.part.cell_count() {
             let z = sim.part.centroid(lz)[2];
-            let s = zone_stress(&sim, &st, lz);
+            let s = cell_stress(&sim, &st, lz);
             let l = &mut layers[(z / dz) as usize];
             l.0 += s[2];
             l.1 += s[0];
@@ -564,17 +564,17 @@ fn every_zone_shape_matches_the_elastic_column() {
         let m = 1.0e8 / 1.5 + 4.0 * (1.0e8 / 2.5) / 3.0;
         let exact = -rho * g * h * h / (2.0 * m);
         let uz = st.disp[3 * top + 2];
-        // Tetrahedra are slightly stiffer: no volumetric averaging between zones.
+        // Tetrahedra are slightly stiffer: no volumetric averaging between cells.
         let tol = if matches!(shape, Shape::Tet) { 5e-3 } else { 1e-3 };
         assert!((uz - exact).abs() < tol * exact.abs(), "{shape:?}: settlement {uz} vs {exact}");
     }
 }
 
-/// Uniform stress patch test: a box of irregular zones under different
+/// Uniform stress patch test: a box of irregular cells under different
 /// normal pressures on its three pairs of faces must have the same uniform
-/// stress in every zone.
+/// stress in every cell.
 #[test]
-fn irregular_zones_pass_the_uniform_stress_patch_test() {
+fn irregular_cells_pass_the_uniform_stress_patch_test() {
     let (px, py, pz) = (1.0e5, 2.0e5, 3.0e5);
     for shape in [Shape::Hex, Shape::Tet, Shape::Wedge, Shape::Pyramid] {
         let name = format!("patch_{shape:?}");
@@ -590,29 +590,29 @@ poisson = 0.3
 name = "load"
 assign = [{{ material = "rock" }}]
 fix = [
-  {{ range = {{ x = [0.0, 0.0], y = [0.0, 0.0], z = [0.0, 0.0] }}, dof = "xyz" }},
-  {{ range = {{ x = [2.0, 2.0], y = [0.0, 0.0], z = [0.0, 0.0] }}, dof = "yz" }},
-  {{ range = {{ x = [0.0, 0.0], y = [3.0, 3.0], z = [0.0, 0.0] }}, dof = "z" }},
+  {{ region = {{ x = [0.0, 0.0], y = [0.0, 0.0], z = [0.0, 0.0] }}, dof = "xyz" }},
+  {{ region = {{ x = [2.0, 2.0], y = [0.0, 0.0], z = [0.0, 0.0] }}, dof = "yz" }},
+  {{ region = {{ x = [0.0, 0.0], y = [3.0, 3.0], z = [0.0, 0.0] }}, dof = "z" }},
 ]
 pressure = [
-  {{ range = {{ x = [0.0, 0.0] }}, value = {px} }},
-  {{ range = {{ x = [2.0, 2.0] }}, value = {px} }},
-  {{ range = {{ y = [0.0, 0.0] }}, value = {py} }},
-  {{ range = {{ y = [3.0, 3.0] }}, value = {py} }},
-  {{ range = {{ z = [0.0, 0.0] }}, value = {pz} }},
-  {{ range = {{ set = "top" }}, value = {pz} }},
+  {{ region = {{ x = [0.0, 0.0] }}, value = {px} }},
+  {{ region = {{ x = [2.0, 2.0] }}, value = {px} }},
+  {{ region = {{ y = [0.0, 0.0] }}, value = {py} }},
+  {{ region = {{ y = [3.0, 3.0] }}, value = {py} }},
+  {{ region = {{ z = [0.0, 0.0] }}, value = {pz} }},
+  {{ region = {{ set = "top" }}, value = {pz} }},
 ]
 solve = {{ ratio = 1.0e-10 }}
 "#
         );
         let (sim, st) = run(&src, DeviceChoice::Cpu, &name);
         let expected = [-px, -py, -pz, 0.0, 0.0, 0.0];
-        for lz in 0..sim.part.zone_count() {
-            let s = zone_stress(&sim, &st, lz);
+        for lz in 0..sim.part.cell_count() {
+            let s = cell_stress(&sim, &st, lz);
             for c in 0..6 {
                 assert!(
                     (s[c] - expected[c]).abs() < 1e-4 * pz,
-                    "{shape:?} zone {lz}: stress {s:?}"
+                    "{shape:?} cell {lz}: stress {s:?}"
                 );
             }
         }
@@ -659,12 +659,12 @@ fn shear_return_follows_the_dilation_angle() {
 
 #[test]
 fn ranges_select_spheres_cylinders_sets_and_groups() {
-    use vistrum::model::{Cylinder, Range, Selector, Sphere};
-    let mut mesh = vistrum::mesh::Mesh::brick([0.0; 3], [4.0, 4.0, 4.0], [4, 4, 4]);
+    use vistrum::model::{Cylinder, Region, Selector, Sphere};
+    let mut mesh = vistrum::mesh::Mesh::box_grid([0.0; 3], [4.0, 4.0, 4.0], [4, 4, 4]);
     mesh.node_sets.insert("two".into(), vec![0, 1]);
     let sel = Selector::new(&mesh);
-    let count = |r: &Range| sel.nodes(&mesh, r).unwrap().iter().filter(|&&b| b).count();
-    let sphere = Range {
+    let count = |r: &Region| sel.nodes(&mesh, r).unwrap().iter().filter(|&&b| b).count();
+    let sphere = Region {
         sphere: Some(Sphere {
             center: [2.0, 2.0, 2.0],
             radius: 1.0,
@@ -672,7 +672,7 @@ fn ranges_select_spheres_cylinders_sets_and_groups() {
         ..Default::default()
     };
     assert_eq!(count(&sphere), 7, "center and its six neighbors");
-    let cyl = Range {
+    let cyl = Region {
         cylinder: Some(Cylinder {
             a: [2.0, 2.0, 0.0],
             b: [2.0, 2.0, 4.0],
@@ -681,23 +681,23 @@ fn ranges_select_spheres_cylinders_sets_and_groups() {
         ..Default::default()
     };
     assert_eq!(count(&cyl), 5 * 5);
-    let set = Range {
+    let set = Region {
         set: Some("two".into()),
         x: Some([1.0, 1.0]),
         ..Default::default()
     };
     assert_eq!(count(&set), 1, "conditions combine");
-    let zones = (0..mesh.zone_count())
-        .filter(|&z| sel.zone(&mesh, &sphere, z).unwrap())
+    let cells = (0..mesh.cell_count())
+        .filter(|&z| sel.cell(&mesh, &sphere, z).unwrap())
         .count();
-    assert_eq!(zones, 8, "the eight zones around the center");
-    let group = Range {
+    assert_eq!(cells, 8, "the eight cells around the center");
+    let group = Region {
         group: Some("default".into()),
         ..Default::default()
     };
     assert_eq!(count(&group), 125);
     assert!(
-        sel.nodes(&mesh, &Range {
+        sel.nodes(&mesh, &Region {
             group: Some("missing".into()),
             ..Default::default()
         })
@@ -708,13 +708,13 @@ fn ranges_select_spheres_cylinders_sets_and_groups() {
 #[test]
 fn free_releases_fixities_and_reset_clears_displacements() {
     let fixed_top = COLUMN.replace(
-        "  { range = { y = [1.0, 1.0] }, dof = \"y\" },\n]",
-        "  { range = { y = [1.0, 1.0] }, dof = \"y\" },\n  { range = { z = [10.0, 10.0] }, dof = \"z\" },\n]",
+        "  { region = { y = [1.0, 1.0] }, dof = \"y\" },\n]",
+        "  { region = { y = [1.0, 1.0] }, dof = \"y\" },\n  { region = { z = [10.0, 10.0] }, dof = \"z\" },\n]",
     );
     assert_ne!(fixed_top, COLUMN);
     // Stage 2 releases the top: the column settles as if never held.
     let two = format!(
-        "{fixed_top}[[stage]]\nname = \"release\"\nfree = [{{ range = {{ z = [10.0, 10.0] }}, dof = \"z\" }}]\nsolve = {{ ratio = 1.0e-7 }}\n"
+        "{fixed_top}[[stage]]\nname = \"release\"\nfree = [{{ region = {{ z = [10.0, 10.0] }}, dof = \"z\" }}]\nsolve = {{ ratio = 1.0e-7 }}\n"
     );
     let (sim, st) = run(&two, DeviceChoice::Cpu, "free");
     check_column(&sim, &st);
@@ -731,7 +731,7 @@ fn free_releases_fixities_and_reset_clears_displacements() {
 fn histories_record_settlement_and_base_reaction() {
     let src = COLUMN.replace(
         "[[material]]",
-        "[history]\ninterval = 100\npoints = [[0.5, 0.5, 10.0]]\nforces = [{ name = \"base\", range = { z = [0.0, 0.0] } }]\n[[material]]",
+        "[history]\ninterval = 100\npoints = [[0.5, 0.5, 10.0]]\nforces = [{ name = \"base\", region = { z = [0.0, 0.0] } }]\n[[material]]",
     );
     let (sim, st) = run(&src, DeviceChoice::Cpu, "history");
     let dir = std::env::temp_dir().join(format!("vistrum_test_{}_history", std::process::id()));
@@ -745,7 +745,7 @@ fn histories_record_settlement_and_base_reaction() {
         .map(|v| v.parse().unwrap())
         .collect();
     let col = |name: &str| header.iter().position(|h| h.starts_with(name)).unwrap();
-    // The nearest grid point to (0.5, 0.5, 10) is a top corner.
+    // The nearest node to (0.5, 0.5, 10) is a top corner.
     let top = (0..sim.part.node_count())
         .find(|&n| sim.part.pos[3 * n + 2] == 10.0)
         .unwrap();
@@ -771,7 +771,7 @@ fn surface_pressure_compresses_a_column() {
             .replace("gravity = [0.0, 0.0, -9.81]", "")
             .replace(
                 "solve = { ratio = 1.0e-7 }",
-                &format!("pressure = [{{ range = {{ set = \"top\" }}, value = {p} }}]\nsolve = {{ ratio = 1.0e-9 }}"),
+                &format!("pressure = [{{ region = {{ set = \"top\" }}, value = {p} }}]\nsolve = {{ ratio = 1.0e-9 }}"),
             );
         let src = format!("{header}[settings]{body}");
         let (sim, st) = run(&src, DeviceChoice::Cpu, &name);
@@ -786,12 +786,12 @@ fn surface_pressure_compresses_a_column() {
 }
 
 #[test]
-fn flat_zones_stay_stable_with_local_damping() {
-    // Zones 40 times wider than thick: the stiffness bound behind the mass
+fn flat_cells_stay_stable_with_local_damping() {
+    // Cells 40 times wider than thick: the stiffness bound behind the mass
     // scaling is reached, and local damping must not destabilize the scheme.
     let src = COLUMN
         .replace("size = [1.0, 1.0, 10.0]", "size = [1.0, 1.0, 0.25]")
-        .replace("zones = [1, 1, 20]", "zones = [1, 1, 10]")
+        .replace("cells = [1, 1, 20]", "cells = [1, 1, 10]")
         .replace("[[material]]", "[history]\ninterval = 10\n[[material]]");
     let (sim, st) = run(&src, DeviceChoice::Cpu, "flat");
     let (rho, g, h) = (2000.0, 9.81, 0.25);
@@ -810,8 +810,8 @@ type Fields = (
 );
 
 /// Run a model on `ranks` thread ranks and gather the displacement of every
-/// grid point and the tetrahedron stresses of every zone by global index.
-/// Copies of a shared grid point on different ranks must be identical.
+/// node and the tetrahedron stresses of every cell by global index.
+/// Copies of a shared node on different ranks must be identical.
 fn run_ranks(src: &str, ranks: usize, name: &str) -> Fields {
     let model = Model::parse(src).unwrap();
     let out = out_dir(name);
@@ -825,18 +825,18 @@ fn run_ranks(src: &str, ranks: usize, name: &str) -> Fields {
         let mut sim = Simulation::new(model.clone(), comm, opts)?;
         let res = sim.run()?;
         assert!(res.iter().all(|r| r.converged), "{name}: {res:?}");
-        Ok((sim.part.node_gid.clone(), sim.part.zone_gid.clone(), sim.state()?))
+        Ok((sim.part.node_gid.clone(), sim.part.cell_gid.clone(), sim.state()?))
     })
     .unwrap();
     let (mut disp, mut sig) = Fields::default();
-    for (nodes, zones, st) in per_rank {
+    for (nodes, cells, st) in per_rank {
         for (l, &g) in nodes.iter().enumerate() {
             let d = st.disp[3 * l..3 * l + 3].to_vec();
             if let Some(prev) = disp.insert(g, d.clone()) {
-                assert_eq!(prev, d, "{name}: copies of grid point {g} differ");
+                assert_eq!(prev, d, "{name}: copies of node {g} differ");
             }
         }
-        for (l, &g) in zones.iter().enumerate() {
+        for (l, &g) in cells.iter().enumerate() {
             sig.insert(g, st.zsig[l * 60..(l + 1) * 60].to_vec());
         }
     }
@@ -847,15 +847,15 @@ fn run_ranks(src: &str, ranks: usize, name: &str) -> Fields {
 fn results_do_not_depend_on_the_number_of_ranks() {
     let src = r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [8.0, 8.0, 8.0]
-zones = [8, 8, 8]
+cells = [8, 8, 8]
 [settings]
 gravity = [0.0, 0.0, -9.81]
 [[group]]
 name = "cavity"
-range = { sphere = { center = [4.0, 4.0, 4.0], radius = 1.8 } }
+region = { sphere = { center = [4.0, 4.0, 4.0], radius = 1.8 } }
 [[material]]
 name = "rock"
 model = "mohr-coulomb"
@@ -868,15 +868,15 @@ dilation = 5.0
 tension = 5.0e4
 [[stage]]
 name = "excavate"
-assign = [{ material = "rock" }, { material = "null", range = { group = "cavity" } }]
+assign = [{ material = "rock" }, { material = "none", region = { group = "cavity" } }]
 fix = [
-  { range = { z = [0.0, 0.0] }, dof = "xyz" },
-  { range = { x = [0.0, 0.0] }, dof = "x" },
-  { range = { x = [8.0, 8.0] }, dof = "x" },
-  { range = { y = [0.0, 0.0] }, dof = "y" },
-  { range = { y = [8.0, 8.0] }, dof = "y" },
+  { region = { z = [0.0, 0.0] }, dof = "xyz" },
+  { region = { x = [0.0, 0.0] }, dof = "x" },
+  { region = { x = [8.0, 8.0] }, dof = "x" },
+  { region = { y = [0.0, 0.0] }, dof = "y" },
+  { region = { y = [8.0, 8.0] }, dof = "y" },
 ]
-pressure = [{ range = { sphere = { center = [4.0, 4.0, 4.0], radius = 2.2 } }, value = 6.0e5 }]
+pressure = [{ region = { sphere = { center = [4.0, 4.0, 4.0], radius = 2.2 } }, value = 6.0e5 }]
 solve = { ratio = 1.0e-6 }
 "#;
     let one = run_ranks(src, 1, "ranks1");
@@ -905,13 +905,13 @@ friction = 25.0
 name = "load"
 assign = [{ material = "soil" }]
 fix = [
-  { range = { z = [0.0, 0.0] }, dof = "xyz" },
-  { range = { x = [0.0, 0.0] }, dof = "x" },
-  { range = { x = [2.0, 2.0] }, dof = "x" },
-  { range = { y = [0.0, 0.0] }, dof = "y" },
-  { range = { y = [2.0, 2.0] }, dof = "y" },
+  { region = { z = [0.0, 0.0] }, dof = "xyz" },
+  { region = { x = [0.0, 0.0] }, dof = "x" },
+  { region = { x = [2.0, 2.0] }, dof = "x" },
+  { region = { y = [0.0, 0.0] }, dof = "y" },
+  { region = { y = [2.0, 2.0] }, dof = "y" },
 ]
-pressure = [{ range = { set = "top", x = [0.0, 1.0] }, value = 3.0e4 }]
+pressure = [{ region = { set = "top", x = [0.0, 1.0] }, value = 3.0e4 }]
 solve = { ratio = 1.0e-6 }
 "#;
     let src = format!("{header}{body}");
@@ -943,10 +943,10 @@ fn safety_model(c: f64, p: f64, q: f64) -> String {
     format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 2.0]
-zones = [1, 1, 2]
+cells = [1, 1, 2]
 [[material]]
 name = "elastic"
 model = "elastic"
@@ -964,16 +964,16 @@ tension = 1.0e10
 name = "load"
 assign = [{{ material = "elastic" }}]
 fix = [
-  {{ range = {{ z = [0.0, 0.0] }}, dof = "z" }},
-  {{ range = {{ x = [0.0, 0.0], y = [0.0, 0.0], z = [0.0, 0.0] }}, dof = "xy" }},
-  {{ range = {{ x = [1.0, 1.0], y = [0.0, 0.0], z = [0.0, 0.0] }}, dof = "y" }},
+  {{ region = {{ z = [0.0, 0.0] }}, dof = "z" }},
+  {{ region = {{ x = [0.0, 0.0], y = [0.0, 0.0], z = [0.0, 0.0] }}, dof = "xy" }},
+  {{ region = {{ x = [1.0, 1.0], y = [0.0, 0.0], z = [0.0, 0.0] }}, dof = "y" }},
 ]
 pressure = [
-  {{ range = {{ x = [0.0, 0.0] }}, value = {p} }},
-  {{ range = {{ x = [1.0, 1.0] }}, value = {p} }},
-  {{ range = {{ y = [0.0, 0.0] }}, value = {p} }},
-  {{ range = {{ y = [1.0, 1.0] }}, value = {p} }},
-  {{ range = {{ z = [2.0, 2.0] }}, value = {q} }},
+  {{ region = {{ x = [0.0, 0.0] }}, value = {p} }},
+  {{ region = {{ x = [1.0, 1.0] }}, value = {p} }},
+  {{ region = {{ y = [0.0, 0.0] }}, value = {p} }},
+  {{ region = {{ y = [1.0, 1.0] }}, value = {p} }},
+  {{ region = {{ z = [2.0, 2.0] }}, value = {q} }},
 ]
 solve = {{ ratio = 1.0e-7 }}
 [[stage]]
@@ -1017,17 +1017,17 @@ fn factor_of_safety_matches_the_exact_strength() {
             "{name}: factor of safety {f}, exact {exact}"
         );
         assert_eq!(exact > 1.0, safety["trials"][0]["equilibrium"] == true);
-        // The result shows the failure: zones yielding in shear.
+        // The result shows the failure: cells yielding in shear.
         let file = out_path(name).join(idx["stages"][1]["file"].as_str().unwrap());
         let stats = vistrum::vtu::statistics(&file, None).unwrap();
         assert!(
-            stats.zone_counts["state"].keys().any(|s| s & 1 != 0),
+            stats.cell_counts["state"].keys().any(|s| s & 1 != 0),
             "{name}: no shear failure in {:?}",
-            stats.zone_counts
+            stats.cell_counts
         );
         // The model continues from the state before the strength reduction.
-        for lz in 0..sim.part.zone_count() {
-            let s = zone_stress(&sim, &st, lz);
+        for lz in 0..sim.part.cell_count() {
+            let s = cell_stress(&sim, &st, lz);
             assert!((s[2] + q).abs() < 1e-3 * q && (s[0] + p).abs() < 1e-3 * q, "{name}: {s:?}");
         }
     }
@@ -1041,18 +1041,18 @@ fn initial_stresses_of_layered_ground_are_in_equilibrium() {
     let src = format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 10.0]
-zones = [1, 1, 20]
+cells = [1, 1, 20]
 [settings]
 gravity = [0.0, 0.0, -{g}]
 [[group]]
 name = "upper"
-range = {{ z = [5.0, 10.0] }}
+region = {{ z = [5.0, 10.0] }}
 [[group]]
 name = "lower"
-range = {{ z = [0.0, 5.0] }}
+region = {{ z = [0.0, 5.0] }}
 [[material]]
 name = "upper"
 model = "elastic"
@@ -1068,19 +1068,19 @@ poisson = 0.25
 [[stage]]
 name = "in situ"
 assign = [
-  {{ material = "upper", range = {{ group = "upper" }} }},
-  {{ material = "lower", range = {{ group = "lower" }} }},
+  {{ material = "upper", region = {{ group = "upper" }} }},
+  {{ material = "lower", region = {{ group = "lower" }} }},
 ]
 initial_stress = [
-  {{ range = {{ group = "upper" }}, elevation = 10.0, zz = [0.0, {wu}], k0 = {k0}, xy = 0.0 }},
-  {{ range = {{ group = "lower" }}, elevation = 5.0, zz = [{top}, {wl}], k0 = {k0} }},
+  {{ region = {{ group = "upper" }}, elevation = 10.0, zz = [0.0, {wu}], k0 = {k0}, xy = 0.0 }},
+  {{ region = {{ group = "lower" }}, elevation = 5.0, zz = [{top}, {wl}], k0 = {k0} }},
 ]
 fix = [
-  {{ range = {{ z = [0.0, 0.0] }}, dof = "xyz" }},
-  {{ range = {{ x = [0.0, 0.0] }}, dof = "x" }},
-  {{ range = {{ x = [1.0, 1.0] }}, dof = "x" }},
-  {{ range = {{ y = [0.0, 0.0] }}, dof = "y" }},
-  {{ range = {{ y = [1.0, 1.0] }}, dof = "y" }},
+  {{ region = {{ z = [0.0, 0.0] }}, dof = "xyz" }},
+  {{ region = {{ x = [0.0, 0.0] }}, dof = "x" }},
+  {{ region = {{ x = [1.0, 1.0] }}, dof = "x" }},
+  {{ region = {{ y = [0.0, 0.0] }}, dof = "y" }},
+  {{ region = {{ y = [1.0, 1.0] }}, dof = "y" }},
 ]
 solve = {{ ratio = 1.0e-6 }}
 "#,
@@ -1106,14 +1106,14 @@ solve = {{ ratio = 1.0e-6 }}
     let st = sim.state().unwrap();
     let umax = st.disp.iter().fold(0.0f64, |m, v| m.max(v.abs()));
     assert!(umax < 1e-9, "displacement {umax}");
-    for lz in 0..sim.part.zone_count() {
+    for lz in 0..sim.part.cell_count() {
         let z = sim.part.centroid(lz)[2];
         let exact = if z > 5.0 {
             -upper * g * (10.0 - z)
         } else {
             -upper * g * 5.0 - lower * g * (5.0 - z)
         };
-        let s = zone_stress(&sim, &st, lz);
+        let s = cell_stress(&sim, &st, lz);
         assert!((s[2] - exact).abs() < 1e-6 * exact.abs(), "zz at {z}: {} vs {exact}", s[2]);
         assert!((s[0] - exact / 3.0).abs() < 1e-6 * exact.abs(), "xx at {z}: {}", s[0]);
         assert!((s[1] - exact / 3.0).abs() < 1e-6 * exact.abs(), "yy at {z}: {}", s[1]);
@@ -1133,7 +1133,7 @@ fn strain_softening_falls_from_peak_to_residual_strength() {
         )
         .replace(
             "[[stage]]\nname = \"confine\"",
-            "[history]\ninterval = 50\nforces = [{ name = \"base\", range = { z = [0.0, 0.0] } }]\n[[stage]]\nname = \"confine\"",
+            "[history]\ninterval = 50\nforces = [{ name = \"base\", region = { z = [0.0, 0.0] } }]\n[[stage]]\nname = \"confine\"",
         );
     let (sim, st) = run(&src, DeviceChoice::Cpu, "softening");
     let nphi = 3.0f64;
@@ -1150,11 +1150,11 @@ fn strain_softening_falls_from_peak_to_residual_strength() {
     let last = -fz.last().unwrap();
     assert!((last / strength(2.0e4) - 1.0).abs() < 0.01, "residual {last} vs {}", strength(2.0e4));
     let mut avg = 0.0;
-    for lz in 0..sim.part.zone_count() {
-        avg += zone_stress(&sim, &st, lz)[2] / sim.part.zone_count() as f64;
+    for lz in 0..sim.part.cell_count() {
+        avg += cell_stress(&sim, &st, lz)[2] / sim.part.cell_count() as f64;
     }
-    assert!((avg / -strength(2.0e4) - 1.0).abs() < 0.01, "zone stress {avg}");
-    let kmax = (0..sim.part.zone_count())
+    assert!((avg / -strength(2.0e4) - 1.0).abs() < 0.01, "cell stress {avg}");
+    let kmax = (0..sim.part.cell_count())
         .map(|lz| st.zvar[lz * vistrum::device::ZV_STRIDE])
         .fold(0.0f64, f64::max);
     assert!(kmax >= 0.002, "plastic shear strain {kmax}");
@@ -1183,10 +1183,10 @@ fn hoek_brown_sample_reaches_the_envelope() {
     for (p, name) in [(0.0, "hb_ucs"), (1.0e5, "hb_triax")] {
         let (sim, st) = run(&hoek_brown_triaxial(p), DeviceChoice::Cpu, name);
         let expected = -(p + 1.0e6 * (2.0 * p / 1.0e6 + 0.1f64).powf(0.55));
-        let n = sim.part.zone_count();
-        let avg: f64 = (0..n).map(|lz| zone_stress(&sim, &st, lz)[2]).sum::<f64>() / n as f64;
+        let n = sim.part.cell_count();
+        let avg: f64 = (0..n).map(|lz| cell_stress(&sim, &st, lz)[2]).sum::<f64>() / n as f64;
         assert!((avg / expected - 1.0).abs() < 0.01, "{name}: axial stress {avg} vs {expected}");
-        assert!((0..n).all(|lz| st.zstate[lz] & 1 != 0), "{name}: all zones yield in shear");
+        assert!((0..n).all(|lz| st.zstate[lz] & 1 != 0), "{name}: all cells yield in shear");
     }
 }
 
@@ -1219,25 +1219,25 @@ fn kernel_log_and_exp_match_the_library() {
 }
 
 #[test]
-fn ubiquitous_joints_slip_at_the_single_plane_of_weakness_strength() {
+fn weak_plane_slips_at_the_strength_of_the_plane() {
     // A plane with its normal at 60 degrees to the axis: slip when
     // sigma1 - sigma3 = (cj + sigma3 tan phij) / (cos t (sin t - tan phij cos t)).
     let (cj, phij, t) = (5.0e4, 20f64.to_radians(), 60f64.to_radians());
     for (p, name) in [(0.0, "uj_ucs"), (1.0e5, "uj_triax")] {
         let src = triaxial_steps(p, 12000).replace(
             "model = \"mohr-coulomb\"",
-            "model = \"ubiquitous-joint\"\njoint_dip = 60.0\njoint_dip_direction = 90.0\n\
+            "model = \"weak-plane\"\njoint_dip = 60.0\njoint_dip_direction = 90.0\n\
              joint_cohesion = 5.0e4\njoint_friction = 20.0\njoint_tension = 1.0e10",
         ).replace("cohesion = 1.0e5", "cohesion = 1.0e7");
         let (sim, st) = run(&src, DeviceChoice::Cpu, name);
         let mu = phij.tan();
         let expected = -(p + (cj + mu * p) / (t.cos() * (t.sin() - mu * t.cos())));
-        let n = sim.part.zone_count();
-        let avg: f64 = (0..n).map(|lz| zone_stress(&sim, &st, lz)[2]).sum::<f64>() / n as f64;
+        let n = sim.part.cell_count();
+        let avg: f64 = (0..n).map(|lz| cell_stress(&sim, &st, lz)[2]).sum::<f64>() / n as f64;
         assert!((avg / expected - 1.0).abs() < 0.01, "{name}: axial stress {avg} vs {expected}");
         assert!(
             (0..n).all(|lz| st.zstate[lz] & vistrum::device::ST_JSHEAR_NOW != 0),
-            "{name}: all zones slip on the plane"
+            "{name}: all cells slip on the plane"
         );
         assert!((0..n).all(|lz| st.zstate[lz] & 1 == 0), "{name}: the matrix stays elastic");
         // The plane dips toward +x (dip direction 90 degrees): the top slides in
@@ -1257,10 +1257,10 @@ fn cam_clay_cube(stages: &str) -> String {
     format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 1.0]
-zones = [2, 2, 2]
+cells = [2, 2, 2]
 [[material]]
 name = "clay"
 model = "cam-clay"
@@ -1277,14 +1277,14 @@ name = "start"
 assign = [{{ material = "clay" }}]
 initial_stress = [{{ xx = -1.0e5, yy = -1.0e5, zz = -1.0e5 }}]
 fix = [
-  {{ range = {{ x = [0.0, 0.0] }}, dof = "x" }},
-  {{ range = {{ y = [0.0, 0.0] }}, dof = "y" }},
-  {{ range = {{ z = [0.0, 0.0] }}, dof = "z" }},
+  {{ region = {{ x = [0.0, 0.0] }}, dof = "x" }},
+  {{ region = {{ y = [0.0, 0.0] }}, dof = "y" }},
+  {{ region = {{ z = [0.0, 0.0] }}, dof = "z" }},
 ]
 pressure = [
-  {{ range = {{ x = [1.0, 1.0] }}, value = 1.0e5 }},
-  {{ range = {{ y = [1.0, 1.0] }}, value = 1.0e5 }},
-  {{ range = {{ z = [1.0, 1.0] }}, value = 1.0e5 }},
+  {{ region = {{ x = [1.0, 1.0] }}, value = 1.0e5 }},
+  {{ region = {{ y = [1.0, 1.0] }}, value = 1.0e5 }},
+  {{ region = {{ z = [1.0, 1.0] }}, value = 1.0e5 }},
 ]
 solve = {{ ratio = 1.0e-7 }}
 {stages}"#
@@ -1298,9 +1298,9 @@ fn cam_clay_isotropic(name: &str, rate: f64, steps: usize) -> String {
         r#"[[stage]]
 name = "{name}"
 fix = [
-  {{ range = {{ x = [1.0, 1.0] }}, dof = "x", velocity = [{v}, 0.0, 0.0] }},
-  {{ range = {{ y = [1.0, 1.0] }}, dof = "y", velocity = [0.0, {v}, 0.0] }},
-  {{ range = {{ z = [1.0, 1.0] }}, dof = "z", velocity = [0.0, 0.0, {v}] }},
+  {{ region = {{ x = [1.0, 1.0] }}, dof = "x", velocity = [{v}, 0.0, 0.0] }},
+  {{ region = {{ y = [1.0, 1.0] }}, dof = "y", velocity = [0.0, {v}, 0.0] }},
+  {{ region = {{ z = [1.0, 1.0] }}, dof = "z", velocity = [0.0, 0.0, {v}] }},
 ]
 solve = {{ steps = {steps} }}
 "#,
@@ -1309,11 +1309,11 @@ solve = {{ steps = {steps} }}
 }
 
 /// Mean pressure, von Mises stress, preconsolidation pressure and
-/// specific volume of each zone.
+/// specific volume of each cell.
 fn cam_clay_states(sim: &Simulation, st: &State) -> Vec<[f64; 4]> {
-    (0..sim.part.zone_count())
+    (0..sim.part.cell_count())
         .map(|lz| {
-            let s = zone_stress(sim, st, lz);
+            let s = cell_stress(sim, st, lz);
             let p = -(s[0] + s[1] + s[2]) / 3.0;
             let d = [s[0] + p, s[1] + p, s[2] + p];
             let q = (1.5 * (d.iter().map(|x| x * x).sum::<f64>() + 2.0 * (s[3] * s[3] + s[4] * s[4] + s[5] * s[5])))
@@ -1383,7 +1383,7 @@ fn cam_clay_drained_triaxial_approaches_the_critical_state() {
     let (lambda, kappa, m, p1, v1) = (0.2, 0.05, 1.2, 1.0e3, 2.5f64);
     let shear = r#"[[stage]]
 name = "shear"
-fix = [{ range = { z = [1.0, 1.0] }, dof = "z", velocity = [0.0, 0.0, -4.0e-6] }]
+fix = [{ region = { z = [1.0, 1.0] }, dof = "z", velocity = [0.0, 0.0, -4.0e-6] }]
 solve = { steps = 100000 }
 "#;
     let (sim, st) = run(&cam_clay_cube(shear), DeviceChoice::Cpu, "cc_triax");
@@ -1397,7 +1397,7 @@ solve = { steps = 100000 }
         let url = v1 - lambda * (pc / p1).ln() + kappa * (pc / p).ln();
         assert!((v - url).abs() < 0.002, "v {v} vs {url}");
     }
-    assert!((0..sim.part.zone_count()).all(|lz| st.zstate[lz] & 1 != 0), "all zones yield");
+    assert!((0..sim.part.cell_count()).all(|lz| st.zstate[lz] & 1 != 0), "all cells yield");
 }
 
 #[test]
@@ -1410,10 +1410,10 @@ fn pore_water_adds_its_weight_and_acts_on_effective_stress() {
     let src = format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 10.0]
-zones = [1, 1, 20]
+cells = [1, 1, 20]
 [settings]
 gravity = [0.0, 0.0, -{g}]
 [[material]]
@@ -1428,11 +1428,11 @@ name = "gravity"
 assign = [{{ material = "soil" }}]
 water_table = {zw}
 fix = [
-  {{ range = {{ z = [0.0, 0.0] }}, dof = "xyz" }},
-  {{ range = {{ x = [0.0, 0.0] }}, dof = "x" }},
-  {{ range = {{ x = [1.0, 1.0] }}, dof = "x" }},
-  {{ range = {{ y = [0.0, 0.0] }}, dof = "y" }},
-  {{ range = {{ y = [1.0, 1.0] }}, dof = "y" }},
+  {{ region = {{ z = [0.0, 0.0] }}, dof = "xyz" }},
+  {{ region = {{ x = [0.0, 0.0] }}, dof = "x" }},
+  {{ region = {{ x = [1.0, 1.0] }}, dof = "x" }},
+  {{ region = {{ y = [0.0, 0.0] }}, dof = "y" }},
+  {{ region = {{ y = [1.0, 1.0] }}, dof = "y" }},
 ]
 solve = {{ ratio = 1.0e-7 }}
 "#
@@ -1440,18 +1440,18 @@ solve = {{ ratio = 1.0e-7 }}
     let (sim, st) = run(&src, DeviceChoice::Cpu, "water_column");
     let rs = rd + n * rw;
     let scale = rs * g * 10.0;
-    for lz in 0..sim.part.zone_count() {
+    for lz in 0..sim.part.cell_count() {
         let zc = sim.part.centroid(lz)[2];
         let total = if zc > zw { -rd * g * (10.0 - zc) } else { -g * (rd * (10.0 - zw) + rs * (zw - zc)) };
-        let s = zone_stress(&sim, &st, lz);
+        let s = cell_stress(&sim, &st, lz);
         assert!((s[2] - total).abs() < 1e-3 * scale, "z {zc}: szz {} vs {total}", s[2]);
         if (zc - zw).abs() < 0.3 {
-            continue; // the zone cut by the water table
+            continue; // the cell cut by the water table
         }
         let p = rw * g * (zw - zc).max(0.0);
-        let pz = vistrum::solver::zone_pore_pressure(&sim.part, &st.pp, lz);
+        let pz = vistrum::solver::cell_pore_pressure(&sim.part, &st.pp, lz);
         assert!((pz - p).abs() < 1e-9 * scale, "z {zc}: pore pressure {pz} vs {p}");
-        let e = vistrum::output::zone_effective_stress(&sim, &st, lz);
+        let e = vistrum::output::cell_effective_stress(&sim, &st, lz);
         assert!((e[2] - (total + p)).abs() < 1e-3 * scale, "z {zc}: szz' {} vs {}", e[2], total + p);
         assert!((e[0] - e[2] / 3.0).abs() < 1e-3 * scale, "z {zc}: sxx' {} vs {}", e[0], e[2] / 3.0);
     }
@@ -1469,24 +1469,24 @@ fn mohr_coulomb_strength_follows_the_effective_stress() {
     let (sim, st) = run(&src, DeviceChoice::Cpu, "triax_water");
     let nphi = 3.0f64;
     let expected = -(nphi * (p - u) + 2.0 * c * nphi.sqrt() + u);
-    let n = sim.part.zone_count();
-    let avg: f64 = (0..n).map(|lz| zone_stress(&sim, &st, lz)[2]).sum::<f64>() / n as f64;
+    let n = sim.part.cell_count();
+    let avg: f64 = (0..n).map(|lz| cell_stress(&sim, &st, lz)[2]).sum::<f64>() / n as f64;
     assert!((avg / expected - 1.0).abs() < 0.01, "axial stress {avg} vs {expected}");
-    assert!((0..n).all(|lz| st.zstate[lz] & 1 != 0), "all zones yield in shear");
+    assert!((0..n).all(|lz| st.zstate[lz] & 1 != 0), "all cells yield in shear");
 }
 
 #[test]
 fn hydrostatic_face_pressure_has_the_resultant_of_the_water() {
-    // Water 10 m deep against the face x = 0: the zone stresses carry
+    // Water 10 m deep against the face x = 0: the cell stresses carry
     // rho_w g H^2 / 2 per unit width.
     let (rw, g) = (1000.0, 9.81);
     let src = format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 10.0]
-zones = [1, 1, 20]
+cells = [1, 1, 20]
 [[material]]
 name = "block"
 model = "elastic"
@@ -1496,19 +1496,19 @@ poisson = 0.25
 name = "water"
 assign = [{{ material = "block" }}]
 fix = [
-  {{ range = {{ x = [1.0, 1.0] }}, dof = "x" }},
-  {{ range = {{ y = [0.0, 0.0] }}, dof = "y" }},
-  {{ range = {{ y = [1.0, 1.0] }}, dof = "y" }},
-  {{ range = {{ z = [0.0, 0.0] }}, dof = "z" }},
+  {{ region = {{ x = [1.0, 1.0] }}, dof = "x" }},
+  {{ region = {{ y = [0.0, 0.0] }}, dof = "y" }},
+  {{ region = {{ y = [1.0, 1.0] }}, dof = "y" }},
+  {{ region = {{ z = [0.0, 0.0] }}, dof = "z" }},
 ]
-pressure = [{{ range = {{ x = [0.0, 0.0] }}, value = [{top}, {grad}], elevation = 0.0 }}]
+pressure = [{{ region = {{ x = [0.0, 0.0] }}, value = [{top}, {grad}], elevation = 0.0 }}]
 solve = {{ ratio = 1.0e-8 }}
 "#,
         top = rw * g * 10.0,
         grad = -rw * g,
     );
     let (sim, st) = run(&src, DeviceChoice::Cpu, "water_face");
-    let force: f64 = (0..sim.part.zone_count()).map(|lz| zone_stress(&sim, &st, lz)[0] * 0.5).sum();
+    let force: f64 = (0..sim.part.cell_count()).map(|lz| cell_stress(&sim, &st, lz)[0] * 0.5).sum();
     let exact = -rw * g * 10.0 * 10.0 / 2.0;
     assert!((force / exact - 1.0).abs() < 1e-3, "resultant {force} vs {exact}");
 }
@@ -1529,18 +1529,18 @@ fn steady_flow_through_two_layers_loses_head_in_proportion_to_resistance() {
     let src = format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 10.0]
-zones = [1, 1, 20]
+cells = [1, 1, 20]
 [settings]
 gravity = [0.0, 0.0, -{g}]
 [[group]]
 name = "lower"
-range = {{ z = [0.0, 5.0] }}
+region = {{ z = [0.0, 5.0] }}
 [[group]]
 name = "upper"
-range = {{ z = [5.0, 10.0] }}
+region = {{ z = [5.0, 10.0] }}
 [[material]]
 name = "silt"
 model = "elastic"
@@ -1556,13 +1556,13 @@ hydraulic_conductivity = 4.0e-6
 [[stage]]
 name = "seepage"
 assign = [
-  {{ material = "silt", range = {{ group = "lower" }} }},
-  {{ material = "sand", range = {{ group = "upper" }} }},
+  {{ material = "silt", region = {{ group = "lower" }} }},
+  {{ material = "sand", region = {{ group = "upper" }} }},
 ]
 water_table = 10.0
 pore_pressure = [
-  {{ range = {{ z = [0.0, 0.0] }}, value = {pb}, fix = true }},
-  {{ range = {{ z = [10.0, 10.0] }}, value = 0.0, fix = true }},
+  {{ region = {{ z = [0.0, 0.0] }}, value = {pb}, fix = true }},
+  {{ region = {{ z = [10.0, 10.0] }}, value = 0.0, fix = true }},
 ]
 flow = {{ ratio = 1.0e-9 }}
 solve = {{ steps = 0 }}
@@ -1593,10 +1593,10 @@ fn transient_pore_pressure_diffusion_matches_the_series_solution() {
     let src = format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, {l}]
-zones = [1, 1, 40]
+cells = [1, 1, 40]
 [water]
 bulk = {kw}
 [[material]]
@@ -1611,7 +1611,7 @@ name = "drain"
 assign = [{{ material = "soil" }}]
 pore_pressure = [
   {{ value = 0.0 }},
-  {{ range = {{ z = [{l}, {l}] }}, value = {p0}, fix = true }},
+  {{ region = {{ z = [{l}, {l}] }}, value = {p0}, fix = true }},
 ]
 flow = {{ time = {t} }}
 solve = {{ steps = 0 }}
@@ -1641,10 +1641,10 @@ fn unconfined_flow_through_a_dam_has_the_dupuit_discharge() {
     let src = format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [10.0, 1.0, 10.0]
-zones = [20, 1, 20]
+cells = [20, 1, 20]
 [settings]
 gravity = [0.0, 0.0, -{g}]
 [[material]]
@@ -1659,10 +1659,10 @@ name = "seepage"
 assign = [{{ material = "fill" }}]
 water_table = 8.0
 pore_pressure = [
-  {{ range = {{ x = [0.0, 0.0], z = [0.0, 8.0] }}, value = [{p1}, {grad}], fix = true }},
-  {{ range = {{ x = [10.0, 10.0], z = [0.0, 2.0] }}, value = [{p2}, {grad}], fix = true }},
+  {{ region = {{ x = [0.0, 0.0], z = [0.0, 8.0] }}, value = [{p1}, {grad}], fix = true }},
+  {{ region = {{ x = [10.0, 10.0], z = [0.0, 2.0] }}, value = [{p2}, {grad}], fix = true }},
 ]
-seepage = [{{ range = {{ x = [10.0, 10.0], z = [2.0, 10.0] }} }}]
+seepage = [{{ region = {{ x = [10.0, 10.0], z = [2.0, 10.0] }} }}]
 flow = {{ ratio = 1.0e-7 }}
 solve = {{ steps = 0 }}
 "#,
@@ -1686,10 +1686,10 @@ fn undrained_loading_raises_the_pore_pressure_by_skempton_b() {
     let src = format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 1.0]
-zones = [2, 2, 2]
+cells = [2, 2, 2]
 [water]
 bulk = {kw}
 [[material]]
@@ -1704,14 +1704,14 @@ assign = [{{ material = "soil" }}]
 pore_pressure = [{{ value = 0.0 }}]
 undrained = true
 fix = [
-  {{ range = {{ x = [0.0, 0.0] }}, dof = "x" }},
-  {{ range = {{ y = [0.0, 0.0] }}, dof = "y" }},
-  {{ range = {{ z = [0.0, 0.0] }}, dof = "z" }},
+  {{ region = {{ x = [0.0, 0.0] }}, dof = "x" }},
+  {{ region = {{ y = [0.0, 0.0] }}, dof = "y" }},
+  {{ region = {{ z = [0.0, 0.0] }}, dof = "z" }},
 ]
 pressure = [
-  {{ range = {{ x = [1.0, 1.0] }}, value = {ds} }},
-  {{ range = {{ y = [1.0, 1.0] }}, value = {ds} }},
-  {{ range = {{ z = [1.0, 1.0] }}, value = {ds} }},
+  {{ region = {{ x = [1.0, 1.0] }}, value = {ds} }},
+  {{ region = {{ y = [1.0, 1.0] }}, value = {ds} }},
+  {{ region = {{ z = [1.0, 1.0] }}, value = {ds} }},
 ]
 solve = {{ ratio = 1.0e-9 }}
 "#
@@ -1720,11 +1720,11 @@ solve = {{ ratio = 1.0e-9 }}
     let m = kw / n;
     let dp = ds * m / (k + m);
     for (i, &p) in st.pp.iter().enumerate() {
-        assert!((p / dp - 1.0).abs() < 1e-4, "grid point {i}: p {p} vs {dp}");
+        assert!((p / dp - 1.0).abs() < 1e-4, "node {i}: p {p} vs {dp}");
     }
-    for lz in 0..sim.part.zone_count() {
-        let e = vistrum::output::zone_effective_stress(&sim, &st, lz);
-        let t = zone_stress(&sim, &st, lz);
+    for lz in 0..sim.part.cell_count() {
+        let e = vistrum::output::cell_effective_stress(&sim, &st, lz);
+        let t = cell_stress(&sim, &st, lz);
         assert!((e[0] + ds - dp).abs() < 1e-4 * ds && (t[0] + ds).abs() < 1e-4 * ds, "{e:?} {t:?}");
     }
 }
@@ -1745,10 +1745,10 @@ fn consolidation_of_a_loaded_column_follows_terzaghi() {
     let src = format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, {h}]
-zones = [1, 1, 20]
+cells = [1, 1, 20]
 [water]
 bulk = {kw}
 [[material]]
@@ -1763,16 +1763,16 @@ name = "load"
 assign = [{{ material = "clay" }}]
 pore_pressure = [
   {{ value = 0.0 }},
-  {{ range = {{ z = [{h}, {h}] }}, value = 0.0, fix = true }},
+  {{ region = {{ z = [{h}, {h}] }}, value = 0.0, fix = true }},
 ]
 fix = [
-  {{ range = {{ z = [0.0, 0.0] }}, dof = "xyz" }},
-  {{ range = {{ x = [0.0, 0.0] }}, dof = "x" }},
-  {{ range = {{ x = [1.0, 1.0] }}, dof = "x" }},
-  {{ range = {{ y = [0.0, 0.0] }}, dof = "y" }},
-  {{ range = {{ y = [1.0, 1.0] }}, dof = "y" }},
+  {{ region = {{ z = [0.0, 0.0] }}, dof = "xyz" }},
+  {{ region = {{ x = [0.0, 0.0] }}, dof = "x" }},
+  {{ region = {{ x = [1.0, 1.0] }}, dof = "x" }},
+  {{ region = {{ y = [0.0, 0.0] }}, dof = "y" }},
+  {{ region = {{ y = [1.0, 1.0] }}, dof = "y" }},
 ]
-pressure = [{{ range = {{ z = [{h}, {h}] }}, value = {q} }}]
+pressure = [{{ region = {{ z = [{h}, {h}] }}, value = {q} }}]
 undrained = true
 solve = {{ ratio = 1.0e-8 }}
 [[stage]]
@@ -1805,9 +1805,9 @@ solve = {{ steps = 0 }}
 }
 
 /// A 10 m soil column (shear wave speed 100 m/s, density 2000) of the given
-/// zones, moving in x only, with a base pulse of 0.01 m/s (Hann shape,
+/// cells, moving in x only, with a base pulse of 0.01 m/s (Hann shape,
 /// 0.05 s) and the given dynamic stage; histories at the top and the base.
-fn shear_column(zones: usize, dynamic_stage: &str) -> String {
+fn shear_column(cells: usize, dynamic_stage: &str) -> String {
     let t = 0.05;
     let pts: Vec<String> = (0..=50)
         .map(|i| {
@@ -1818,10 +1818,10 @@ fn shear_column(zones: usize, dynamic_stage: &str) -> String {
     format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 10.0]
-zones = [1, 1, {zones}]
+cells = [1, 1, {cells}]
 [[material]]
 name = "soil"
 model = "elastic"
@@ -1837,7 +1837,7 @@ points = [[0.0, 0.0, 10.0], [0.0, 0.0, 0.0]]
 [[stage]]
 name = "static"
 assign = [{{ material = "soil" }}]
-fix = [{{ dof = "yz" }}, {{ range = {{ z = [0.0, 0.0] }}, dof = "xyz" }}]
+fix = [{{ dof = "yz" }}, {{ region = {{ z = [0.0, 0.0] }}, dof = "xyz" }}]
 solve = {{ ratio = 1.0e-5 }}
 {dynamic_stage}"#,
         pts.join(", ")
@@ -1862,17 +1862,17 @@ fn column(header: &[String], prefix: &str) -> usize {
 }
 
 #[test]
-fn shear_wave_doubles_at_the_free_surface_and_leaves_through_a_quiet_base() {
-    // Input through a quiet base: an upgoing wave of the input velocity,
+fn shear_wave_doubles_at_the_free_surface_and_leaves_through_a_absorbing_base() {
+    // Input through an absorbing base: an upgoing wave of the input velocity,
     // twice that at the free top after H / Cs (plus half the pulse), and
     // nothing left once the reflection has gone out through the base.
     let stage = r#"[[stage]]
 name = "wave"
-quiet = [{ range = { z = [0.0, 0.0] }, velocity = [0.01, 0.0, 0.0], motion = "pulse" }]
+absorbing = [{ region = { z = [0.0, 0.0] }, velocity = [0.01, 0.0, 0.0], motion = "pulse" }]
 dynamic = { time = 0.4 }
 "#;
-    run(&shear_column(40, stage), DeviceChoice::Cpu, "quiet_wave");
-    let (h, rows) = history("quiet_wave");
+    run(&shear_column(40, stage), DeviceChoice::Cpu, "absorbing_wave");
+    let (h, rows) = history("absorbing_wave");
     let (t, top, base) = (column(&h, "time"), column(&h, "p1_vx"), column(&h, "p2_vx"));
     let peak = rows.iter().max_by(|a, b| a[top].total_cmp(&b[top])).unwrap();
     assert!((peak[top] / 0.02 - 1.0).abs() < 0.01, "top peak {}", peak[top]);
@@ -1889,7 +1889,7 @@ fn free_vibration_has_the_column_period_and_rayleigh_decay() {
     // 2 pi xi / sqrt(1 - xi^2) per period of 0.4 / sqrt(1 - xi^2) s.
     let stage = r#"[[stage]]
 name = "vibration"
-fix = [{ range = { z = [0.0, 0.0] }, dof = "x", velocity = [0.01, 0.0, 0.0], motion = "pulse" }]
+fix = [{ region = { z = [0.0, 0.0] }, dof = "x", velocity = [0.01, 0.0, 0.0], motion = "pulse" }]
 dynamic = { time = 3.2, rayleigh = { fraction = 0.05, frequency = 2.5 } }
 "#;
     run(&shear_column(40, stage), DeviceChoice::Cpu, "vibration");
@@ -1912,9 +1912,9 @@ dynamic = { time = 3.2, rayleigh = { fraction = 0.05, frequency = 2.5 } }
 }
 
 #[test]
-fn quiet_base_keeps_a_column_at_rest_and_a_pressure_pulse_has_the_plane_wave_velocity() {
+fn absorbing_base_keeps_a_column_at_rest_and_a_pressure_pulse_has_the_plane_wave_velocity() {
     // A 20 m column in equilibrium under gravity stays at rest when its base
-    // becomes quiet (it keeps the static reactions); then a pressure pulse
+    // becomes absorbing (it keeps the static reactions); then a pressure pulse
     // (Hann shape, 0.025 s) on the top sends a compression wave of particle
     // velocity p / (rho Cp) that passes the middle after 10 m / Cp plus half
     // the pulse.
@@ -1930,10 +1930,10 @@ fn quiet_base_keeps_a_column_at_rest_and_a_pressure_pulse_has_the_plane_wave_vel
     let src = format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 20.0]
-zones = [1, 1, 80]
+cells = [1, 1, 80]
 [settings]
 gravity = [0.0, 0.0, -9.81]
 [[material]]
@@ -1955,17 +1955,17 @@ points = [[0.0, 0.0, 10.0], [0.0, 0.0, 20.0]]
 name = "gravity"
 assign = [{{ material = "soil" }}]
 fix = [
-  {{ range = {{ x = [0.0, 0.0] }}, dof = "x" }},
-  {{ range = {{ x = [1.0, 1.0] }}, dof = "x" }},
-  {{ range = {{ y = [0.0, 0.0] }}, dof = "y" }},
-  {{ range = {{ y = [1.0, 1.0] }}, dof = "y" }},
-  {{ range = {{ z = [0.0, 0.0] }}, dof = "xyz" }},
+  {{ region = {{ x = [0.0, 0.0] }}, dof = "x" }},
+  {{ region = {{ x = [1.0, 1.0] }}, dof = "x" }},
+  {{ region = {{ y = [0.0, 0.0] }}, dof = "y" }},
+  {{ region = {{ y = [1.0, 1.0] }}, dof = "y" }},
+  {{ region = {{ z = [0.0, 0.0] }}, dof = "xyz" }},
 ]
 solve = {{ ratio = 1.0e-9 }}
 [[stage]]
 name = "pulse"
-quiet = [{{ range = {{ z = [0.0, 0.0] }} }}]
-pressure = [{{ range = {{ z = [20.0, 20.0] }}, value = 1.0e4, motion = "pulse" }}]
+absorbing = [{{ region = {{ z = [0.0, 0.0] }} }}]
+pressure = [{{ region = {{ z = [20.0, 20.0] }}, value = 1.0e4, motion = "pulse" }}]
 dynamic = {{ time = 0.15 }}
 "#
     );
@@ -1992,15 +1992,15 @@ dynamic = {{ time = 0.15 }}
 
 /// Two blocks of 1 m x 1 m x 1 m, "base" below z = 1 and "top" above, with
 /// an interface between them (stiffnesses 1e9 Pa/m, `props` added); the
-/// force history "top" is the force on the top block's grid points.
+/// force history "top" is the force on the top block's nodes.
 fn joint_model(props: &str, stages: &str) -> String {
     format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 2.0]
-zones = [2, 2, 4]
+cells = [2, 2, 4]
 [settings]
 gravity = [0.0, 0.0, 0.0]
 [[material]]
@@ -2010,10 +2010,10 @@ young = 1.0e8
 poisson = 0.25
 [[group]]
 name = "base"
-range = {{ z = [0.0, 1.0] }}
+region = {{ z = [0.0, 1.0] }}
 [[group]]
 name = "top"
-range = {{ z = [1.0, 2.0] }}
+region = {{ z = [1.0, 2.0] }}
 [[interface]]
 name = "joint"
 between = ["base", "top"]
@@ -2023,7 +2023,7 @@ shear_stiffness = 1.0e9
 [history]
 interval = 1
 points = [[0.0, 0.0, 2.0]]
-forces = [{{ name = "top", range = {{ group = "top" }} }}]
+forces = [{{ name = "top", region = {{ group = "top" }} }}]
 {stages}"#
     )
 }
@@ -2065,8 +2065,8 @@ const JOINT_LOAD: &str = r#"
 [[stage]]
 name = "load"
 assign = [{ material = "rock" }]
-fix = [{ range = { z = [0.0, 0.0] }, dof = "xyz" }, { dof = "xy" }]
-pressure = [{ range = { z = [2.0, 2.0] }, value = 1.0e5 }]
+fix = [{ region = { z = [0.0, 0.0] }, dof = "xyz" }, { dof = "xy" }]
+pressure = [{ region = { z = [2.0, 2.0] }, value = 1.0e5 }]
 solve = { ratio = 1.0e-11 }
 "#;
 
@@ -2079,7 +2079,7 @@ fn interface_closes_by_its_stiffness_and_slips_at_the_coulomb_strength() {
     let shear = r#"
 [[stage]]
 name = "shear"
-fix = [{ range = { group = "top" }, dof = "x", velocity = [1.0e-6, 0.0, 0.0] }]
+fix = [{ region = { group = "top" }, dof = "x", velocity = [1.0e-6, 0.0, 0.0] }]
 solve = { steps = 40 }
 [[stage]]
 name = "slip"
@@ -2143,11 +2143,11 @@ fn dilating_interface_lifts_the_block_by_tan_psi_times_the_slip() {
     let shear = r#"
 [[stage]]
 name = "shear"
-fix = [{ range = { group = "top" }, dof = "x", velocity = [1.0e-6, 0.0, 0.0] }]
+fix = [{ region = { group = "top" }, dof = "x", velocity = [1.0e-6, 0.0, 0.0] }]
 solve = { steps = 200 }
 [[stage]]
 name = "rest"
-fix = [{ range = { group = "top" }, dof = "x" }]
+fix = [{ region = { group = "top" }, dof = "x" }]
 solve = { ratio = 1.0e-11 }
 "#;
     let stages = format!("{JOINT_LOAD}{shear}");
@@ -2176,8 +2176,8 @@ fn rigid_stage(name: &str, velocity: [f64; 3], steps: usize) -> String {
 name = "{name}"
 assign = [{{ material = "rock" }}]
 fix = [
-  {{ range = {{ group = "base" }}, dof = "xyz" }},
-  {{ range = {{ group = "top" }}, dof = "xyz", velocity = {velocity:?} }},
+  {{ region = {{ group = "base" }}, dof = "xyz" }},
+  {{ region = {{ group = "top" }}, dof = "xyz", velocity = {velocity:?} }},
 ]
 solve = {{ steps = {steps} }}
 "#
@@ -2238,13 +2238,13 @@ fn removing_one_side_frees_the_interface_face_for_loads() {
 [[stage]]
 name = "load"
 assign = [{ material = "rock" }]
-fix = [{ range = { z = [0.0, 0.0] }, dof = "xyz" }, { dof = "xy" }]
-pressure = [{ range = { z = [2.0, 2.0] }, value = 1.0e5 }, { range = { z = [1.0, 1.0] }, value = 5.0e5 }]
+fix = [{ region = { z = [0.0, 0.0] }, dof = "xyz" }, { dof = "xy" }]
+pressure = [{ region = { z = [2.0, 2.0] }, value = 1.0e5 }, { region = { z = [1.0, 1.0] }, value = 5.0e5 }]
 solve = { ratio = 1.0e-11 }
 [[stage]]
 name = "remove"
-assign = [{ material = "null", range = { group = "top" } }]
-pressure = [{ range = { z = [1.0, 1.0] }, value = 2.0e5 }]
+assign = [{ material = "none", region = { group = "top" } }]
+pressure = [{ region = { z = [1.0, 1.0] }, value = 2.0e5 }]
 solve = { ratio = 1.0e-11 }
 "#;
     let src = joint_model("friction = 30.0", stages);
@@ -2274,10 +2274,10 @@ solve = { ratio = 1.0e-11 }
 fn interfaces_do_not_depend_on_the_number_of_ranks() {
     let src = r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [6.0, 4.0, 4.0]
-zones = [6, 4, 8]
+cells = [6, 4, 8]
 [settings]
 gravity = [0.0, 0.0, -9.81]
 [[material]]
@@ -2290,14 +2290,14 @@ cohesion = 1.0e6
 friction = 40.0
 [[interface]]
 name = "bedding"
-range = { z = [2.0, 2.0] }
+region = { z = [2.0, 2.0] }
 normal_stiffness = 1.0e10
 shear_stiffness = 5.0e9
 friction = 15.0
 dilation = 5.0
 [[interface]]
 name = "fault"
-range = { x = [3.0, 3.0], z = [0.0, 2.0] }
+region = { x = [3.0, 3.0], z = [0.0, 2.0] }
 normal_stiffness = 1.0e10
 shear_stiffness = 1.0e10
 friction = 10.0
@@ -2305,20 +2305,20 @@ friction = 10.0
 name = "gravity"
 assign = [{ material = "rock" }]
 fix = [
-  { range = { z = [0.0, 0.0] }, dof = "xyz" },
-  { range = { x = [0.0, 0.0] }, dof = "x" },
-  { range = { x = [6.0, 6.0] }, dof = "x" },
-  { range = { y = [0.0, 0.0] }, dof = "y" },
-  { range = { y = [4.0, 4.0] }, dof = "y" },
+  { region = { z = [0.0, 0.0] }, dof = "xyz" },
+  { region = { x = [0.0, 0.0] }, dof = "x" },
+  { region = { x = [6.0, 6.0] }, dof = "x" },
+  { region = { y = [0.0, 0.0] }, dof = "y" },
+  { region = { y = [4.0, 4.0] }, dof = "y" },
 ]
 solve = { ratio = 1.0e-6 }
 [[stage]]
 name = "push"
-fix = [{ range = { x = [0.0, 0.0], z = [2.0, 4.0] }, dof = "x", velocity = [1.0e-6, 0.0, 0.0] }]
+fix = [{ region = { x = [0.0, 0.0], z = [2.0, 4.0] }, dof = "x", velocity = [1.0e-6, 0.0, 0.0] }]
 solve = { steps = 300 }
 "#;
     let one = run_ranks(src, 1, "joint_ranks1");
-    assert_eq!(one.0.len(), 7 * 5 * 9 + 7 * 5 + 5 * 5, "grid points and copies");
+    assert_eq!(one.0.len(), 7 * 5 * 9 + 7 * 5 + 5 * 5, "nodes and copies");
     for n in [2, 3, 5] {
         let many = run_ranks(src, n, &format!("joint_ranks{n}"));
         assert!(one.0 == many.0, "{n} ranks: displacements differ");
@@ -2327,15 +2327,15 @@ solve = { steps = 300 }
 }
 
 #[test]
-fn interfaces_work_on_every_zone_shape() {
+fn interfaces_work_on_every_cell_shape() {
     let shear = r#"
 [[stage]]
 name = "shear"
-fix = [{ range = { group = "top" }, dof = "x", velocity = [1.0e-6, 0.0, 0.0] }]
+fix = [{ region = { group = "top" }, dof = "x", velocity = [1.0e-6, 0.0, 0.0] }]
 solve = { steps = 200 }
 "#;
     let model = joint_model("friction = 30.0", &format!("{JOINT_LOAD}{shear}"))
-        .replace("between = [\"base\", \"top\"]", "range = { z = [1.0, 1.0] }");
+        .replace("between = [\"base\", \"top\"]", "region = { z = [1.0, 1.0] }");
     let body = model.split_once("[settings]").unwrap().1;
     for shape in [Shape::Hex, Shape::Tet, Shape::Wedge, Shape::Pyramid] {
         let name = format!("joint_{shape:?}");
@@ -2360,10 +2360,10 @@ fn factor_of_safety_of_a_block_sliding_on_an_interface() {
     let src = format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [2.0, 1.0, 2.0]
-zones = [4, 2, 4]
+cells = [4, 2, 4]
 [settings]
 gravity = [{gx}, 0.0, {gz}]
 [[material]]
@@ -2376,17 +2376,17 @@ cohesion = 1.0e9
 friction = 40.0
 [[group]]
 name = "base"
-range = {{ z = [0.0, 1.0] }}
+region = {{ z = [0.0, 1.0] }}
 [[interface]]
 name = "plane"
-range = {{ z = [1.0, 1.0] }}
+region = {{ z = [1.0, 1.0] }}
 normal_stiffness = 1.0e10
 shear_stiffness = 1.0e10
 friction = 30.0
 [[stage]]
 name = "gravity"
 assign = [{{ material = "rock" }}]
-fix = [{{ range = {{ group = "base" }}, dof = "xyz" }}, {{ dof = "y" }}]
+fix = [{{ region = {{ group = "base" }}, dof = "xyz" }}, {{ dof = "y" }}]
 solve = {{ ratio = 1.0e-7 }}
 [[stage]]
 name = "safety"
@@ -2444,10 +2444,10 @@ fn structure_results(name: &str, stage: &str) -> std::collections::HashMap<Strin
 
 const SMALL_BLOCK: &str = r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 1.0]
-zones = [1, 1, 1]
+cells = [1, 1, 1]
 [settings]
 gravity = [0.0, 0.0, 0.0]
 [[material]]
@@ -2476,8 +2476,8 @@ name = "load"
 assign = [{{ material = "rock" }}]
 fix = [{{ dof = "xyz" }}]
 install = ["beam"]
-structure_fix = [{{ structure = "beam", range = {{ x = [10.0, 10.0] }}, dof = "xyz", rotation = "xyz" }}]
-structure_load = [{{ structure = "beam", range = {{ x = [12.0, 12.0] }}, force = [0.0, 0.0, -1.0e3] }}]
+structure_fix = [{{ structure = "beam", region = {{ x = [10.0, 10.0] }}, dof = "xyz", rotation = "xyz" }}]
+structure_load = [{{ structure = "beam", region = {{ x = [12.0, 12.0] }}, force = [0.0, 0.0, -1.0e3] }}]
 solve = {{ ratio = 1.0e-11 }}
 "#
     );
@@ -2506,10 +2506,10 @@ fn cable_model(extra: &str) -> String {
     format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [10.0, 1.0, 1.0]
-zones = [20, 2, 2]
+cells = [20, 2, 2]
 [settings]
 gravity = [0.0, 0.0, 0.0]
 [[material]]
@@ -2531,15 +2531,15 @@ name = "stretch"
 assign = [{{ material = "rock" }}]
 install = ["bolt"]
 fix = [
-  {{ range = {{ x = [0.0, 0.0] }}, dof = "x" }},
-  {{ range = {{ x = [10.0, 10.0] }}, dof = "x", velocity = [1.0e-6, 0.0, 0.0] }},
-  {{ range = {{ y = [0.0, 0.0] }}, dof = "y" }}, {{ range = {{ y = [1.0, 1.0] }}, dof = "y" }},
-  {{ range = {{ z = [0.0, 0.0] }}, dof = "z" }}, {{ range = {{ z = [1.0, 1.0] }}, dof = "z" }},
+  {{ region = {{ x = [0.0, 0.0] }}, dof = "x" }},
+  {{ region = {{ x = [10.0, 10.0] }}, dof = "x", velocity = [1.0e-6, 0.0, 0.0] }},
+  {{ region = {{ y = [0.0, 0.0] }}, dof = "y" }}, {{ region = {{ y = [1.0, 1.0] }}, dof = "y" }},
+  {{ region = {{ z = [0.0, 0.0] }}, dof = "z" }}, {{ region = {{ z = [1.0, 1.0] }}, dof = "z" }},
 ]
 solve = {{ steps = 100 }}
 [[stage]]
 name = "hold"
-fix = [{{ range = {{ x = [10.0, 10.0] }}, dof = "x" }}]
+fix = [{{ region = {{ x = [10.0, 10.0] }}, dof = "x" }}]
 solve = {{ ratio = 1.0e-10 }}
 "#
     )
@@ -2628,10 +2628,10 @@ fn cable_pulls_out_at_its_bond_strength_or_yields() {
         format!(
             r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [4.0, 1.0, 1.0]
-zones = [8, 2, 2]
+cells = [8, 2, 2]
 [settings]
 gravity = [0.0, 0.0, 0.0]
 [[material]]
@@ -2653,11 +2653,11 @@ name = "pull"
 assign = [{{ material = "rock" }}]
 fix = [{{ dof = "xyz" }}]
 install = ["bolt"]
-structure_fix = [{{ structure = "bolt", range = {{ x = [5.0, 5.0] }}, dof = "x", velocity = [1.0e-6, 0.0, 0.0] }}]
+structure_fix = [{{ structure = "bolt", region = {{ x = [5.0, 5.0] }}, dof = "x", velocity = [1.0e-6, 0.0, 0.0] }}]
 solve = {{ steps = 12000 }}
 [[stage]]
 name = "hold"
-structure_fix = [{{ structure = "bolt", range = {{ x = [5.0, 5.0] }}, dof = "x" }}]
+structure_fix = [{{ structure = "bolt", region = {{ x = [5.0, 5.0] }}, dof = "x" }}]
 solve = {{ ratio = 1.0e-9 }}
 "#
         )
@@ -2683,15 +2683,15 @@ solve = {{ ratio = 1.0e-9 }}
 
 #[test]
 fn strut_between_walls_carries_ea_times_the_closure() {
-    // Rigid walls (all grid points prescribed) with a null gap of 2 m; the
+    // Rigid walls (all nodes prescribed) with an empty gap of 2 m; the
     // beam reaches 1 m into each wall. Closing the gap by 1e-4 m compresses
     // the free part: EA delta / L.
     let src = r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [6.0, 1.0, 1.0]
-zones = [12, 2, 2]
+cells = [12, 2, 2]
 [settings]
 gravity = [0.0, 0.0, 0.0]
 [[material]]
@@ -2701,13 +2701,13 @@ young = 1.0e10
 poisson = 0.25
 [[group]]
 name = "left"
-range = { x = [0.0, 2.0] }
+region = { x = [0.0, 2.0] }
 [[group]]
 name = "gap"
-range = { x = [2.0, 4.0] }
+region = { x = [2.0, 4.0] }
 [[group]]
 name = "right"
-range = { x = [4.0, 6.0] }
+region = { x = [4.0, 6.0] }
 [[structure]]
 name = "strut"
 type = "beam"
@@ -2719,13 +2719,13 @@ inertia = [1.0e-5, 1.0e-5]
 polar = 2.0e-5
 [[stage]]
 name = "squeeze"
-assign = [{ material = "rock" }, { material = "null", range = { group = "gap" } }]
+assign = [{ material = "rock" }, { material = "none", region = { group = "gap" } }]
 install = ["strut"]
-fix = [{ range = { group = "left" }, dof = "xyz" }, { range = { group = "right" }, dof = "xyz", velocity = [-1.0e-6, 0.0, 0.0] }]
+fix = [{ region = { group = "left" }, dof = "xyz" }, { region = { group = "right" }, dof = "xyz", velocity = [-1.0e-6, 0.0, 0.0] }]
 solve = { steps = 100 }
 [[stage]]
 name = "hold"
-fix = [{ range = { group = "right" }, dof = "xyz" }]
+fix = [{ region = { group = "right" }, dof = "xyz" }]
 solve = { ratio = 1.0e-11 }
 "#;
     let (sim, st) = run(src, DeviceChoice::Cpu, "strut");
@@ -2763,10 +2763,10 @@ fn laterally_loaded_pile_converges_to_the_beam_on_elastic_foundation() {
         format!(
             r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [-1.0, -1.0, -21.0]
 size = [2.0, 2.0, 21.0]
-zones = [2, 2, 21]
+cells = [2, 2, 21]
 [settings]
 gravity = [0.0, 0.0, 0.0]
 [[material]]
@@ -2789,7 +2789,7 @@ name = "load"
 assign = [{{ material = "soil" }}]
 fix = [{{ dof = "xyz" }}]
 install = ["pile"]
-structure_load = [{{ structure = "pile", range = {{ z = [0.0, 0.0] }}, force = [1.0e4, 0.0, 0.0] }}]
+structure_load = [{{ structure = "pile", region = {{ z = [0.0, 0.0] }}, force = [1.0e4, 0.0, 0.0] }}]
 solve = {{ ratio = 1.0e-11 }}
 "#
         )
@@ -2821,10 +2821,10 @@ fn suddenly_loaded_cantilever_swings_to_twice_its_deflection_at_its_period() {
     let src = format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 1.0]
-zones = [1, 1, 1]
+cells = [1, 1, 1]
 [settings]
 gravity = [0.0, 0.0, 0.0]
 [[material]]
@@ -2851,11 +2851,11 @@ name = "set"
 assign = [{{ material = "rock" }}]
 fix = [{{ dof = "xyz" }}]
 install = ["beam"]
-structure_fix = [{{ structure = "beam", range = {{ x = [10.0, 10.0] }}, dof = "xyz", rotation = "xyz" }}]
+structure_fix = [{{ structure = "beam", region = {{ x = [10.0, 10.0] }}, dof = "xyz", rotation = "xyz" }}]
 solve = {{ steps = 1 }}
 [[stage]]
 name = "shake"
-structure_load = [{{ structure = "beam", range = {{ x = [12.0, 12.0] }}, force = [0.0, 0.0, -1.0e3] }}]
+structure_load = [{{ structure = "beam", region = {{ x = [12.0, 12.0] }}, force = [0.0, 0.0, -1.0e3] }}]
 dynamic = {{ time = 0.1 }}
 "#
     );
@@ -2885,10 +2885,10 @@ fn simple_shear(large: bool) -> String {
     format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [3.0, 1.0, 1.0]
-zones = [3, 1, 1]
+cells = [3, 1, 1]
 [[material]]
 name = "soft"
 model = "elastic"
@@ -2907,8 +2907,8 @@ large_strain = {large}
 install = ["bar"]
 assign = [{{ material = "soft" }}]
 fix = [
-  {{ range = {{ y = [0.0, 0.0] }}, dof = "xyz" }},
-  {{ range = {{ y = [1.0, 1.0] }}, dof = "xyz", velocity = [1.0e-3, 0.0, 0.0] }},
+  {{ region = {{ y = [0.0, 0.0] }}, dof = "xyz" }},
+  {{ region = {{ y = [1.0, 1.0] }}, dof = "xyz", velocity = [1.0e-3, 0.0, 0.0] }},
 ]
 solve = {{ steps = 1000 }}
 "#
@@ -2919,11 +2919,11 @@ solve = {{ steps = 1000 }}
 fn large_strain_simple_shear_turns_the_stress_with_the_jaumann_rate() {
     let g = 1.0e6;
     let (sim, st) = run(&simple_shear(true), DeviceChoice::Cpu, "shear_large");
-    // The zones see the velocities of the steps before: 999 increments.
+    // The cells see the velocities of the steps before: 999 increments.
     let gamma = 0.999f64;
     let (sxy, sxx) = (g * gamma.sin(), g * (1.0 - gamma.cos()));
-    for lz in 0..sim.part.zone_count() {
-        let s = zone_stress(&sim, &st, lz);
+    for lz in 0..sim.part.cell_count() {
+        let s = cell_stress(&sim, &st, lz);
         assert!((s[3] - sxy).abs() < 1e-3 * g, "sxy {} vs {sxy}", s[3]);
         assert!((s[0] - sxx).abs() < 1e-3 * g, "sxx {} vs {sxx}", s[0]);
         assert!((s[1] + sxx).abs() < 1e-3 * g, "syy {} vs {}", s[1], -sxx);
@@ -2950,7 +2950,7 @@ fn large_strain_simple_shear_turns_the_stress_with_the_jaumann_rate() {
     // Small strain: sxy = G g, no normal stresses; the cable stretches by
     // its fixed axis: EA g / 2.
     let (sim, st) = run(&simple_shear(false), DeviceChoice::Cpu, "shear_small");
-    let s = zone_stress(&sim, &st, 0);
+    let s = cell_stress(&sim, &st, 0);
     assert!((s[3] - g * gamma).abs() < 1e-6 * g && s[0].abs() < 1e-6 * g, "small strain {s:?}");
     assert_eq!(st.pos, sim.part.pos);
     let bar = &sim.structs.status(&st.sel)[0];
@@ -2959,15 +2959,15 @@ fn large_strain_simple_shear_turns_the_stress_with_the_jaumann_rate() {
 
 /// An elastic bar stretched to 1.25 times its length in large strain: the
 /// stress is E ln(1.25) and the width shrinks to 1.25^-nu (logarithmic
-/// strains), held in place after the stretch (ranges refer to the mesh).
+/// strains), held in place after the stretch (regions refer to the mesh).
 fn stretched_bar(extra: &str) -> String {
     format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [4.0, 1.0, 1.0]
-zones = [4, 1, 1]
+cells = [4, 1, 1]
 [[material]]
 name = "rubber"
 model = "elastic"
@@ -2978,15 +2978,15 @@ name = "stretch"
 large_strain = true
 assign = [{{ material = "rubber" }}]
 fix = [
-  {{ range = {{ x = [0.0, 0.0] }}, dof = "x" }},
-  {{ range = {{ y = [0.0, 0.0] }}, dof = "y" }},
-  {{ range = {{ z = [0.0, 0.0] }}, dof = "z" }},
-  {{ range = {{ x = [4.0, 4.0] }}, dof = "x", velocity = [1.0e-4, 0.0, 0.0] }},
+  {{ region = {{ x = [0.0, 0.0] }}, dof = "x" }},
+  {{ region = {{ y = [0.0, 0.0] }}, dof = "y" }},
+  {{ region = {{ z = [0.0, 0.0] }}, dof = "z" }},
+  {{ region = {{ x = [4.0, 4.0] }}, dof = "x", velocity = [1.0e-4, 0.0, 0.0] }},
 ]
 solve = {{ steps = 10000 }}
 [[stage]]
 name = "hold"
-fix = [{{ range = {{ x = [4.0, 4.0] }}, dof = "x" }}]
+fix = [{{ region = {{ x = [4.0, 4.0] }}, dof = "x" }}]
 solve = {{ ratio = 1.0e-8 }}
 {extra}
 "#
@@ -2998,8 +2998,8 @@ fn large_strain_stretched_bar_has_the_logarithmic_strain() {
     let (sim, st) = run(&stretched_bar(""), DeviceChoice::Cpu, "bar_large");
     let (e, nu, l) = (1.0e7, 0.3, 1.25f64);
     let sxx = e * l.ln();
-    for lz in 0..sim.part.zone_count() {
-        let s = zone_stress(&sim, &st, lz);
+    for lz in 0..sim.part.cell_count() {
+        let s = cell_stress(&sim, &st, lz);
         assert!((s[0] - sxx).abs() < 1e-3 * sxx, "sxx {} vs {sxx}", s[0]);
         assert!(s[1].abs() < 1e-3 * sxx && s[2].abs() < 1e-3 * sxx, "lateral {s:?}");
     }
@@ -3023,18 +3023,18 @@ fn large_strain_stretched_bar_has_the_logarithmic_strain() {
 /// strain after a small-strain gravity stage.
 const LARGE_FOOTING: &str = r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [6.0, 4.0, 4.0]
-zones = [6, 4, 4]
+cells = [6, 4, 4]
 [settings]
 gravity = [0.0, 0.0, -9.81]
 [[group]]
 name = "base"
-range = { z = [0.0, 2.0] }
+region = { z = [0.0, 2.0] }
 [[group]]
 name = "top"
-range = { z = [2.0, 4.0] }
+region = { z = [2.0, 4.0] }
 [[material]]
 name = "clay"
 model = "mohr-coulomb"
@@ -3064,21 +3064,21 @@ name = "gravity"
 assign = [{ material = "clay" }]
 install = ["bolt"]
 fix = [
-  { range = { z = [0.0, 0.0] }, dof = "xyz" },
-  { range = { x = [0.0, 0.0] }, dof = "x" },
-  { range = { x = [6.0, 6.0] }, dof = "x" },
-  { range = { y = [0.0, 0.0] }, dof = "y" },
-  { range = { y = [4.0, 4.0] }, dof = "y" },
+  { region = { z = [0.0, 0.0] }, dof = "xyz" },
+  { region = { x = [0.0, 0.0] }, dof = "x" },
+  { region = { x = [6.0, 6.0] }, dof = "x" },
+  { region = { y = [0.0, 0.0] }, dof = "y" },
+  { region = { y = [4.0, 4.0] }, dof = "y" },
 ]
 solve = { ratio = 1.0e-5 }
 [[stage]]
 name = "load"
 large_strain = true
-pressure = [{ range = { x = [0.0, 2.0], z = [4.0, 4.0] }, value = 1.5e5 }]
+pressure = [{ region = { x = [0.0, 2.0], z = [4.0, 4.0] }, value = 1.5e5 }]
 solve = { steps = 600 }
 [[stage]]
 name = "more"
-pressure = [{ range = { x = [0.0, 2.0], z = [3.0, 4.5] }, value = 2.5e5 }]
+pressure = [{ region = { x = [0.0, 2.0], z = [3.0, 4.5] }, value = 2.5e5 }]
 solve = { steps = 600 }
 "#;
 
@@ -3138,10 +3138,10 @@ fn erfc(x: f64) -> f64 {
 fn transient_conduction_in_a_bar_follows_the_error_function() {
     let src = r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [10.0, 0.1, 0.1]
-zones = [100, 1, 1]
+cells = [100, 1, 1]
 [[material]]
 name = "rock"
 model = "elastic"
@@ -3153,7 +3153,7 @@ specific_heat = 1000.0
 [[stage]]
 name = "heat"
 assign = [{ material = "rock" }]
-temperature = [{ value = 0.0 }, { range = { x = [0.0, 0.0] }, value = 100.0, fix = true }]
+temperature = [{ value = 0.0 }, { region = { x = [0.0, 0.0] }, value = 100.0, fix = true }]
 thermal = { time = 1.0e6 }
 solve = { steps = 0 }
 "#;
@@ -3175,13 +3175,13 @@ solve = { steps = 0 }
 fn steady_conduction_through_layers_with_convection_and_flux() {
     let src = r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [2.0, 0.2, 0.2]
-zones = [20, 1, 1]
+cells = [20, 1, 1]
 [[group]]
 name = "b"
-range = { x = [1.0, 2.0] }
+region = { x = [1.0, 2.0] }
 [[material]]
 name = "a"
 model = "elastic"
@@ -3196,15 +3196,15 @@ poisson = 0.25
 conductivity = 3.0
 [[stage]]
 name = "fixed"
-assign = [{ material = "a" }, { material = "b", range = { group = "b" } }]
-temperature = [{ range = { x = [0.0, 0.0] }, value = 100.0, fix = true }]
-convection = [{ range = { x = [2.0, 2.0] }, coefficient = 2.0, temperature = 10.0 }]
+assign = [{ material = "a" }, { material = "b", region = { group = "b" } }]
+temperature = [{ region = { x = [0.0, 0.0] }, value = 100.0, fix = true }]
+convection = [{ region = { x = [2.0, 2.0] }, coefficient = 2.0, temperature = 10.0 }]
 thermal = { ratio = 1.0e-10 }
 solve = { steps = 0 }
 [[stage]]
 name = "flux"
-temperature = [{ range = { x = [0.0, 0.0] }, value = 100.0, fix = false }]
-heat_flux = [{ range = { x = [0.0, 0.0] }, value = 40.0 }]
+temperature = [{ region = { x = [0.0, 0.0] }, value = 100.0, fix = false }]
+heat_flux = [{ region = { x = [0.0, 0.0] }, value = 40.0 }]
 thermal = { ratio = 1.0e-10 }
 solve = { steps = 0 }
 "#;
@@ -3239,10 +3239,10 @@ fn heated_block(fix: &str) -> String {
     format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [2.0, 2.0, 2.0]
-zones = [2, 2, 2]
+cells = [2, 2, 2]
 [[material]]
 name = "rock"
 model = "elastic"
@@ -3276,14 +3276,14 @@ fn heat_source_warms_a_block_that_expands_or_carries_the_thermal_stress() {
     }
     let k = 1.0e9 / 1.5;
     let exact = -3.0 * k * 1.0e-5 * 50.0;
-    for lz in 0..sim.part.zone_count() {
-        let s = zone_stress(&sim, &st, lz);
+    for lz in 0..sim.part.cell_count() {
+        let s = cell_stress(&sim, &st, lz);
         for a in 0..3 {
             assert!((s[a] / exact - 1.0).abs() < 1e-9, "stress {s:?} vs {exact}");
         }
         assert!(s[3].abs() < 1e-6 && s[4].abs() < 1e-6 && s[5].abs() < 1e-6);
     }
-    let free = r#"{ range = { x = [0.0, 0.0] }, dof = "x" }, { range = { y = [0.0, 0.0] }, dof = "y" }, { range = { z = [0.0, 0.0] }, dof = "z" }"#;
+    let free = r#"{ region = { x = [0.0, 0.0] }, dof = "x" }, { region = { y = [0.0, 0.0] }, dof = "y" }, { region = { z = [0.0, 0.0] }, dof = "z" }"#;
     let (sim, st) = run(&heated_block(free), DeviceChoice::Cpu, "heated_free");
     for n in 0..sim.part.node_count() {
         for a in 0..3 {
@@ -3291,8 +3291,8 @@ fn heat_source_warms_a_block_that_expands_or_carries_the_thermal_stress() {
             assert!((st.disp[3 * n + a] - u).abs() < 1e-9, "u {} vs {u}", st.disp[3 * n + a]);
         }
     }
-    for lz in 0..sim.part.zone_count() {
-        let s = zone_stress(&sim, &st, lz);
+    for lz in 0..sim.part.cell_count() {
+        let s = cell_stress(&sim, &st, lz);
         assert!(s.iter().all(|v| v.abs() < 1.0), "free stress {s:?}");
     }
 }
@@ -3301,15 +3301,15 @@ fn heat_source_warms_a_block_that_expands_or_carries_the_thermal_stress() {
 /// the surface, and the stresses it causes.
 const HEATED_ROCK: &str = r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [6.0, 4.0, 4.0]
-zones = [6, 4, 4]
+cells = [6, 4, 4]
 [settings]
 gravity = [0.0, 0.0, -9.81]
 [[group]]
 name = "canister"
-range = { x = [2.0, 4.0], y = [1.0, 3.0], z = [1.0, 3.0] }
+region = { x = [2.0, 4.0], y = [1.0, 3.0], z = [1.0, 3.0] }
 [[material]]
 name = "rock"
 model = "mohr-coulomb"
@@ -3329,18 +3329,18 @@ points = [[3.0, 2.0, 2.0]]
 name = "gravity"
 assign = [{ material = "rock" }]
 fix = [
-  { range = { z = [0.0, 0.0] }, dof = "xyz" },
-  { range = { x = [0.0, 0.0] }, dof = "x" },
-  { range = { x = [6.0, 6.0] }, dof = "x" },
-  { range = { y = [0.0, 0.0] }, dof = "y" },
-  { range = { y = [4.0, 4.0] }, dof = "y" },
+  { region = { z = [0.0, 0.0] }, dof = "xyz" },
+  { region = { x = [0.0, 0.0] }, dof = "x" },
+  { region = { x = [6.0, 6.0] }, dof = "x" },
+  { region = { y = [0.0, 0.0] }, dof = "y" },
+  { region = { y = [4.0, 4.0] }, dof = "y" },
 ]
-temperature = [{ value = 15.0 }, { range = { z = [0.0, 0.0] }, value = 15.0, fix = true }]
+temperature = [{ value = 15.0 }, { region = { z = [0.0, 0.0] }, value = 15.0, fix = true }]
 solve = { ratio = 1.0e-5 }
 [[stage]]
 name = "heat"
-heat_source = [{ range = { group = "canister" }, power = 2.0e3 }]
-convection = [{ range = { z = [4.0, 4.0] }, coefficient = 5.0, temperature = 10.0 }]
+heat_source = [{ region = { group = "canister" }, power = 2.0e3 }]
+convection = [{ region = { z = [4.0, 4.0] }, coefficient = 5.0, temperature = 10.0 }]
 thermal = { time = 2.0e6 }
 solve = { ratio = 1.0e-5 }
 [[stage]]
@@ -3418,7 +3418,7 @@ fn on_check() { checks += 1; }
     let (rho, g, h) = (2000.0, 9.81, 10.0);
     let weight = rho * g * h;
     assert!((col("base") + weight).abs() < 1e-3 * weight, "base force {}", col("base"));
-    // The two lowest zones: their mean stress is that at z = 0.5.
+    // The two lowest cells: their mean stress is that at z = 0.5.
     let szz = -rho * g * (h - 0.5);
     assert!((col("szz") - szz).abs() < 1e-3 * rho * g * h, "szz {} vs {szz}", col("szz"));
     let m = 1.0e8 / 1.5 + 4.0 * (1.0e8 / 2.5) / 3.0;
@@ -3427,7 +3427,7 @@ fn on_check() { checks += 1; }
     // A check every 50 steps; the history records before the check's call.
     assert_eq!(col("check_count"), (sim.step / 50 - 1) as f64);
     assert!(st.disp.iter().all(|v| v.is_finite()));
-    // History functions must exist; ranges must be valid.
+    // History functions must exist; regions must be valid.
     let bad = src.replace("\"check_count\"]", "\"check_count\", \"nope\"]");
     let e = Simulation::new(Model::parse(&bad).unwrap(), &Serial, Options { quiet: true, ..Default::default() });
     assert!(e.err().unwrap().to_string().contains("no history function nope()"));
@@ -3443,11 +3443,11 @@ fn script_changes_match_the_same_stage_keys() {
     // No gravity; pressure on the top of a laterally confined column.
     let keys = COLUMN.replace("gravity = [0.0, 0.0, -9.81]", "").replace(
         "solve = { ratio = 1.0e-7 }",
-        "pressure = [{ range = { z = [10.0, 10.0] }, value = 1.0e5 }]\nsolve = { ratio = 1.0e-7 }",
+        "pressure = [{ region = { z = [10.0, 10.0] }, value = 1.0e5 }]\nsolve = { ratio = 1.0e-7 }",
     );
     let script = keys
-        .replace("pressure = [{ range = { z = [10.0, 10.0] }, value = 1.0e5 }]\n", "")
-        .replace("  { range = { z = [0.0, 0.0] }, dof = \"xyz\" },\n", "")
+        .replace("pressure = [{ region = { z = [10.0, 10.0] }, value = 1.0e5 }]\n", "")
+        .replace("  { region = { z = [0.0, 0.0] }, dof = \"xyz\" },\n", "")
         .replace(
             "[[material]]",
             "[script]\nsource = '''\nfn on_stage(name) {\n  pressure(#{ z: [10, 10] }, 1.0e5);\n  fix(#{ z: [0, 0] }, \"xyz\");\n}\n'''\n[[material]]",
@@ -3459,15 +3459,15 @@ fn script_changes_match_the_same_stage_keys() {
 }
 
 /// A servo: the top of a confined column moves at a velocity the script
-/// sets at each check so that the stress of the top zone reaches 100 kPa,
+/// sets at each check so that the stress of the top cell reaches 100 kPa,
 /// then the script ends the solve. The base fixity and a first load come
 /// from the script too (stage "settle").
 const SERVO: &str = r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 4.0]
-zones = [1, 1, 4]
+cells = [1, 1, 4]
 [history]
 interval = 50
 [script]
@@ -3504,15 +3504,15 @@ poisson = 0.25
 name = "settle"
 assign = [{ material = "soil" }]
 fix = [
-  { range = { x = [0.0, 0.0] }, dof = "x" },
-  { range = { x = [1.0, 1.0] }, dof = "x" },
-  { range = { y = [0.0, 0.0] }, dof = "y" },
-  { range = { y = [1.0, 1.0] }, dof = "y" },
+  { region = { x = [0.0, 0.0] }, dof = "x" },
+  { region = { x = [1.0, 1.0] }, dof = "x" },
+  { region = { y = [0.0, 0.0] }, dof = "y" },
+  { region = { y = [1.0, 1.0] }, dof = "y" },
 ]
 solve = { ratio = 1.0e-7 }
 [[stage]]
 name = "servo"
-fix = [{ range = { z = [4.0, 4.0] }, dof = "z" }]
+fix = [{ region = { z = [4.0, 4.0] }, dof = "z" }]
 solve = { steps = 20000 }
 "#;
 
@@ -3526,9 +3526,9 @@ fn script_servo_reaches_its_stress_and_stops_the_solve() {
     let exact = -1.0e5 * 4.0 / 1.2e8;
     let uz = st.disp[3 * top + 2];
     assert!((uz - exact).abs() < 1e-4 * exact.abs(), "top {uz} vs {exact}");
-    for lz in 0..sim.part.zone_count() {
-        let s = zone_stress(&sim, &st, lz);
-        assert!((s[2] + 1.0e5).abs() < 10.0 && (s[0] + 1.0e5 / 3.0).abs() < 10.0, "zone {lz}: {s:?}");
+    for lz in 0..sim.part.cell_count() {
+        let s = cell_stress(&sim, &st, lz);
+        assert!((s[2] + 1.0e5).abs() < 10.0 && (s[0] + 1.0e5 / 3.0).abs() < 10.0, "cell {lz}: {s:?}");
     }
 }
 
@@ -3592,7 +3592,7 @@ fn script_changes_reach_factor_of_safety_trials() {
     let base = safety_model(c, p, q);
     let keys = base.replace(
         "factor_of_safety = {}",
-        "pressure = [{ range = { z = [2.0, 2.0] }, value = 4.5e5 }]\nfactor_of_safety = {}",
+        "pressure = [{ region = { z = [2.0, 2.0] }, value = 4.5e5 }]\nfactor_of_safety = {}",
     );
     let script = base.replace(
         "[[material]]\nname = \"elastic\"",
@@ -3617,7 +3617,7 @@ fn script_fix_replaces_a_base_motion_in_a_dynamic_stage() {
     // script fixes it at 0.02 s at a steady 0.002 m/s.
     let stage = r#"[[stage]]
 name = "shake"
-fix = [{ range = { z = [0.0, 0.0] }, dof = "x", velocity = [0.01, 0.0, 0.0], motion = "pulse" }]
+fix = [{ region = { z = [0.0, 0.0] }, dof = "x", velocity = [0.01, 0.0, 0.0], motion = "pulse" }]
 dynamic = { time = 0.1 }
 "#;
     let script = "[script]\nsource = '''\nfn on_check() { if time() >= 0.02 { fix(#{ z: [0, 0] }, \"x\", [0.002, 0.0, 0.0]); } }\n'''\n[[stage]]";
@@ -3653,10 +3653,10 @@ dynamic = { time = 0.1 }
     assert!(gpu.disp == st.disp && gpu.vel == st.vel && gpu.zsig == st.zsig, "GPU state differs");
 }
 
-/// Axial stress of the triaxial sample (mean over its zones).
+/// Axial stress of the triaxial sample (mean over its cells).
 fn mean_axial_stress(sim: &Simulation, st: &State) -> f64 {
-    let n = sim.part.zone_count();
-    (0..n).map(|lz| zone_stress(sim, st, lz)[2]).sum::<f64>() / n as f64
+    let n = sim.part.cell_count();
+    (0..n).map(|lz| cell_stress(sim, st, lz)[2]).sum::<f64>() / n as f64
 }
 
 #[test]
@@ -3685,21 +3685,21 @@ fn drucker_prager_cones_reach_their_triaxial_strength() {
         let (sim, st) = run(&src, DeviceChoice::Cpu, name);
         let avg = mean_axial_stress(&sim, &st);
         assert!((avg / -expected - 1.0).abs() < 1e-6, "{name}: axial stress {avg} vs {}", -expected);
-        assert!((0..sim.part.zone_count()).all(|lz| st.zstate[lz] & 1 != 0), "{name}: all zones yield in shear");
+        assert!((0..sim.part.cell_count()).all(|lz| st.zstate[lz] & 1 != 0), "{name}: all cells yield in shear");
     }
 }
 
-/// A cube of 2 x 2 x 2 zones on rollers (x = 0, y = 0, z = 0) loaded by
+/// A cube of 2 x 2 x 2 cells on rollers (x = 0, y = 0, z = 0) loaded by
 /// `top` (and `sides`, pressure on x = 1 and y = 1) in a first stage, then
 /// the stages `rest`.
 fn roller_cube(material: &str, top: f64, sides: f64, rest: &str) -> String {
     format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 1.0]
-zones = [2, 2, 2]
+cells = [2, 2, 2]
 [history]
 interval = 50
 points = [[1.0, 1.0, 1.0]]
@@ -3710,14 +3710,14 @@ name = "m"
 name = "load"
 assign = [{{ material = "m" }}]
 fix = [
-  {{ range = {{ x = [0.0, 0.0] }}, dof = "x" }},
-  {{ range = {{ y = [0.0, 0.0] }}, dof = "y" }},
-  {{ range = {{ z = [0.0, 0.0] }}, dof = "z" }},
+  {{ region = {{ x = [0.0, 0.0] }}, dof = "x" }},
+  {{ region = {{ y = [0.0, 0.0] }}, dof = "y" }},
+  {{ region = {{ z = [0.0, 0.0] }}, dof = "z" }},
 ]
 pressure = [
-  {{ range = {{ z = [1.0, 1.0] }}, value = {top} }},
-  {{ range = {{ x = [1.0, 1.0] }}, value = {sides} }},
-  {{ range = {{ y = [1.0, 1.0] }}, value = {sides} }},
+  {{ region = {{ z = [1.0, 1.0] }}, value = {top} }},
+  {{ region = {{ x = [1.0, 1.0] }}, value = {sides} }},
+  {{ region = {{ y = [1.0, 1.0] }}, value = {sides} }},
 ]
 solve = {{ ratio = 1.0e-8 }}
 {rest}
@@ -3726,35 +3726,35 @@ solve = {{ ratio = 1.0e-8 }}
 }
 
 #[test]
-fn double_yield_cap_hardens_by_its_table_under_isotropic_compression() {
+fn cap_hardens_by_its_table_under_isotropic_compression() {
     // Cap pressure 1 MPa rising by 2e8 Pa per unit plastic volumetric
     // strain; slow isotropic compression (the far faces move in, then
-    // hold): the zones end on the cap, p = 1e6 + 2e8 ev_p, with total
+    // hold): the cells end on the cap, p = 1e6 + 2e8 ev_p, with total
     // volumetric strain p / K + ev_p.
-    let mat = "model = \"double-yield\"\nyoung = 1.0e9\npoisson = 0.25\ncohesion = 1.0e5\nfriction = 30.0\ncap_table = [[0.0, 1.0e6], [0.01, 3.0e6]]";
+    let mat = "model = \"mohr-coulomb-cap\"\nyoung = 1.0e9\npoisson = 0.25\ncohesion = 1.0e5\nfriction = 30.0\ncap_table = [[0.0, 1.0e6], [0.01, 3.0e6]]";
     let v = -2.5e-7;
     let rest = format!(
-        "[[stage]]\nname = \"squeeze\"\nfix = [\n  {{ range = {{ x = [1.0, 1.0] }}, dof = \"x\", velocity = [{v:e}, 0.0, 0.0] }},\n  {{ range = {{ y = [1.0, 1.0] }}, dof = \"y\", velocity = [0.0, {v:e}, 0.0] }},\n  {{ range = {{ z = [1.0, 1.0] }}, dof = \"z\", velocity = [0.0, 0.0, {v:e}] }},\n]\nsolve = {{ steps = 10000 }}\n[[stage]]\nname = \"hold\"\nfix = [\n  {{ range = {{ x = [1.0, 1.0] }}, dof = \"x\" }},\n  {{ range = {{ y = [1.0, 1.0] }}, dof = \"y\" }},\n  {{ range = {{ z = [1.0, 1.0] }}, dof = \"z\" }},\n]\nsolve = {{ ratio = 1.0e-8 }}\n"
+        "[[stage]]\nname = \"squeeze\"\nfix = [\n  {{ region = {{ x = [1.0, 1.0] }}, dof = \"x\", velocity = [{v:e}, 0.0, 0.0] }},\n  {{ region = {{ y = [1.0, 1.0] }}, dof = \"y\", velocity = [0.0, {v:e}, 0.0] }},\n  {{ region = {{ z = [1.0, 1.0] }}, dof = \"z\", velocity = [0.0, 0.0, {v:e}] }},\n]\nsolve = {{ steps = 10000 }}\n[[stage]]\nname = \"hold\"\nfix = [\n  {{ region = {{ x = [1.0, 1.0] }}, dof = \"x\" }},\n  {{ region = {{ y = [1.0, 1.0] }}, dof = \"y\" }},\n  {{ region = {{ z = [1.0, 1.0] }}, dof = \"z\" }},\n]\nsolve = {{ ratio = 1.0e-8 }}\n"
     );
     let (sim, st) = run(&roller_cube(mat, 0.0, 0.0, &rest), DeviceChoice::Cpu, "dy_iso");
     let k = 1.0e9 / (3.0 * (1.0 - 2.0 * 0.25));
     let ev = 3.0 * 2.5e-3;
-    for lz in 0..sim.part.zone_count() {
+    for lz in 0..sim.part.cell_count() {
         let z = &st.zvar[lz * vistrum::device::ZV_STRIDE..];
         let (pc, evp) = (z[2], z[3]);
-        let s = zone_stress(&sim, &st, lz);
+        let s = cell_stress(&sim, &st, lz);
         let p = -(s[0] + s[1] + s[2]) / 3.0;
         assert!(((1.0e6 + 2.0e8 * evp) / pc - 1.0).abs() < 1e-9, "cap pressure {pc} at plastic strain {evp}");
-        assert!((p / pc - 1.0).abs() < 2e-3, "zone {lz}: pressure {p} vs cap {pc}");
+        assert!((p / pc - 1.0).abs() < 2e-3, "cell {lz}: pressure {p} vs cap {pc}");
         assert!(((p / k + evp) / ev - 1.0).abs() < 2e-3, "volumetric strain {} vs {ev}", p / k + evp);
         assert!(evp > 4e-3, "compacted: {evp}");
         assert!(st.zstate[lz] & vistrum::device::ST_CAP_PAST != 0);
         assert!(st.zstate[lz] & 4 == 0, "no shear yield under isotropic stress");
     }
-    // In shear, the double-yield model is Mohr-Coulomb (below its cap).
+    // In shear, the mohr-coulomb-cap model is Mohr-Coulomb (below its cap).
     let src = triaxial(1.0e5).replace(
         "model = \"mohr-coulomb\"",
-        "model = \"double-yield\"\ncap_table = [[0.0, 1.0e8]]",
+        "model = \"mohr-coulomb-cap\"\ncap_table = [[0.0, 1.0e8]]",
     );
     let (sim, st) = run(&src, DeviceChoice::Cpu, "dy_triax");
     let expected = -(3.0 * 1.0e5 + 2.0 * 1.0e5 * 3f64.sqrt());
@@ -3762,28 +3762,28 @@ fn double_yield_cap_hardens_by_its_table_under_isotropic_compression() {
     assert!((avg / expected - 1.0).abs() < 0.01, "axial stress {avg} vs {expected}");
 }
 
-/// Cyclic simple shear in the x-y plane of a column of three Finn zones
+/// Cyclic simple shear in the x-y plane of a column of three Byrne cells
 /// (cohesionless, 35 degrees) under an isotropic effective stress of 100
 /// kPa, in dynamic stages of 128 steps of 2^-14 s: the y = 1 face moves
 /// along x by `gamma` (the shear strain), then by 2 gamma back and forth
 /// for `cycles` cycles, then back to the start; a static stage holds it.
 /// Undrained: the pores hold water and the top (z = 1) is free under its
 /// pressure; else the top is fixed (constant volume).
-fn finn_shear(props: &str, undrained: bool, gamma: f64, cycles: usize) -> String {
+fn byrne_shear(props: &str, undrained: bool, gamma: f64, cycles: usize) -> String {
     let (water, top, load) = if undrained {
         (
             "[water]\n",
             "",
-            "pore_pressure = [{ value = 0.0 }]\npressure = [{ range = { z = [1.0, 1.0] }, value = 1.0e5 }]\n",
+            "pore_pressure = [{ value = 0.0 }]\npressure = [{ region = { z = [1.0, 1.0] }, value = 1.0e5 }]\n",
         )
     } else {
-        ("", ", { range = { z = [1.0, 1.0] }, dof = \"z\" }", "")
+        ("", ", { region = { z = [1.0, 1.0] }, dof = \"z\" }", "")
     };
     let flag = if undrained { "undrained = true\n" } else { "" };
     let (dt, t) = (2f64.powi(-14), 2f64.powi(-7));
     let shear = |name: &str, sign: f64, k: f64| {
         format!(
-            "[[stage]]\nname = \"{name}\"\n{flag}fix = [{{ range = {{ y = [1.0, 1.0] }}, dof = \"x\", velocity = [{:e}, 0.0, 0.0] }}]\ndynamic = {{ time = {:e}, time_step = {dt:e} }}\n",
+            "[[stage]]\nname = \"{name}\"\n{flag}fix = [{{ region = {{ y = [1.0, 1.0] }}, dof = \"x\", velocity = [{:e}, 0.0, 0.0] }}]\ndynamic = {{ time = {:e}, time_step = {dt:e} }}\n",
             sign * gamma / t,
             k * t
         )
@@ -3795,17 +3795,17 @@ fn finn_shear(props: &str, undrained: bool, gamma: f64, cycles: usize) -> String
     }
     stages += &shear("return", -1.0, 1.0);
     let hold = if undrained { "ratio = 1.0e-10" } else { "steps = 10" };
-    stages += &format!("[[stage]]\nname = \"hold\"\n{flag}fix = [{{ range = {{ y = [1.0, 1.0] }}, dof = \"x\" }}]\nsolve = {{ {hold} }}\n");
+    stages += &format!("[[stage]]\nname = \"hold\"\n{flag}fix = [{{ region = {{ y = [1.0, 1.0] }}, dof = \"x\" }}]\nsolve = {{ {hold} }}\n");
     format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 1.0]
-zones = [1, 1, 3]
+cells = [1, 1, 3]
 {water}[[material]]
 name = "sand"
-model = "finn"
+model = "byrne"
 density = 2000.0
 young = 1.0e8
 poisson = 0.25
@@ -3816,16 +3816,16 @@ porosity = 0.4
 name = "start"
 assign = [{{ material = "sand" }}]
 initial_stress = [{{ xx = -1.0e5, yy = -1.0e5, zz = -1.0e5 }}]
-{load}{flag}fix = [{{ dof = "xy" }}, {{ range = {{ z = [0.0, 0.0] }}, dof = "z" }}{top}]
+{load}{flag}fix = [{{ dof = "xy" }}, {{ region = {{ z = [0.0, 0.0] }}, dof = "z" }}{top}]
 solve = {{ steps = 0 }}
 {stages}"#
     )
 }
 
-/// Byrne's compaction after the half cycles of `finn_shear`: the first
+/// Byrne's compaction after the half cycles of `byrne_shear`: the first
 /// changes the shear strain by gamma (0 to the peak), the 2 cycles after
 /// it by 2 gamma each (the last, back to 0, has no reversal after it).
-fn finn_compaction(c1: f64, c2: f64, gamma: f64, cycles: usize) -> f64 {
+fn byrne_compaction(c1: f64, c2: f64, gamma: f64, cycles: usize) -> f64 {
     let mut evd = 0.0;
     for g in std::iter::once(gamma / 2.0).chain(std::iter::repeat_n(gamma, 2 * cycles)) {
         evd += 0.5 * c1 * g * (-c2 * evd / g).exp();
@@ -3834,38 +3834,38 @@ fn finn_compaction(c1: f64, c2: f64, gamma: f64, cycles: usize) -> f64 {
 }
 
 #[test]
-fn finn_compacts_by_byrne_and_builds_pore_pressure_under_cyclic_shear() {
+fn byrne_model_compacts_and_builds_pore_pressure_under_cyclic_shear() {
     let (gamma, cycles) = (1.0e-4, 10);
     let k = 1.0e8 / (3.0 * (1.0 - 2.0 * 0.25));
     let g = 1.0e8 / 2.5;
     // Constant volume: the mean effective stress falls by K evd.
-    let evd = finn_compaction(1.0, 0.4, gamma, cycles);
-    let (sim, st) = run(&finn_shear("c1 = 1.0", false, gamma, cycles), DeviceChoice::Cpu, "finn_cv");
-    for lz in 0..sim.part.zone_count() {
+    let evd = byrne_compaction(1.0, 0.4, gamma, cycles);
+    let (sim, st) = run(&byrne_shear("c1 = 1.0", false, gamma, cycles), DeviceChoice::Cpu, "byrne_cv");
+    for lz in 0..sim.part.cell_count() {
         let z = st.zvar[lz * vistrum::device::ZV_STRIDE + 2];
-        assert!((z / evd - 1.0).abs() < 1e-9, "zone {lz}: compaction {z} vs {evd}");
-        let s = zone_stress(&sim, &st, lz);
+        assert!((z / evd - 1.0).abs() < 1e-9, "cell {lz}: compaction {z} vs {evd}");
+        let s = cell_stress(&sim, &st, lz);
         let p = -(s[0] + s[1] + s[2]) / 3.0;
-        assert!((p - (1.0e5 - k * evd)).abs() < 1e-6, "zone {lz}: mean stress {p}");
-        assert_eq!(st.zstate[lz], 0, "zone {lz}: elastic below the strength");
+        assert!((p - (1.0e5 - k * evd)).abs() < 1e-6, "cell {lz}: mean stress {p}");
+        assert_eq!(st.zstate[lz], 0, "cell {lz}: elastic below the strength");
     }
     assert!(k * evd > 0.25e5, "the mean stress falls by {}", k * evd);
     // Undrained under a constant vertical stress: the compaction goes into
     // the pore pressure, dp = (Kw/n) K evd / (M + Kw/n) with the
     // constrained modulus M. (C1 from the relative density; the settlement
     // adds a little to the deviatoric strain of the cycles, a little
-    // differently in each zone.)
+    // differently in each cell.)
     let c1 = 7600.0 * 35f64.powf(-2.5);
-    let evd = finn_compaction(c1, 0.4 / c1, gamma, cycles);
-    let src = finn_shear("relative_density = 35.0", true, gamma, cycles);
-    let (sim, st) = run(&src, DeviceChoice::Cpu, "finn_u");
+    let evd = byrne_compaction(c1, 0.4 / c1, gamma, cycles);
+    let src = byrne_shear("relative_density = 35.0", true, gamma, cycles);
+    let (sim, st) = run(&src, DeviceChoice::Cpu, "byrne_u");
     let (mw, m) = (2.0e9 / 0.4, k + 4.0 * g / 3.0);
-    for lz in 0..sim.part.zone_count() {
+    for lz in 0..sim.part.cell_count() {
         let z = st.zvar[lz * vistrum::device::ZV_STRIDE + 2];
-        assert!((z / evd - 1.0).abs() < 1e-3, "zone {lz}: compaction {z} vs {evd}");
+        assert!((z / evd - 1.0).abs() < 1e-3, "cell {lz}: compaction {z} vs {evd}");
         let dp = mw * k * z / (m + mw);
-        let t = zone_stress(&sim, &st, lz);
-        assert!((t[2] + 1.0e5).abs() < 1e-4, "zone {lz}: vertical total stress {}", t[2]);
+        let t = cell_stress(&sim, &st, lz);
+        assert!((t[2] + 1.0e5).abs() < 1e-4, "cell {lz}: vertical total stress {}", t[2]);
         for &p in &st.pp {
             assert!((p / dp - 1.0).abs() < 1e-5, "pore pressure {p} vs {dp}");
         }
@@ -3873,27 +3873,27 @@ fn finn_compacts_by_byrne_and_builds_pore_pressure_under_cyclic_shear() {
     assert!(st.pp[0] > 0.25e5, "pore pressure ratio {}", st.pp[0] / 1.0e5);
     // The same on 3 ranks and on the GPU, bit for bit.
     let model = Model::parse(&src).unwrap();
-    let out = out_dir("finn_ranks");
+    let out = out_dir("byrne_ranks");
     let ranks = vistrum::comm::with_threads(3, |comm| {
         let opts = Options { device: DeviceChoice::Cpu, output: out.clone(), quiet: true, ..Default::default() };
         let mut sim = Simulation::new(model.clone(), comm, opts)?;
         sim.run()?;
-        Ok((sim.part.zone_gid.clone(), sim.part.node_gid.clone(), sim.state()?))
+        Ok((sim.part.cell_gid.clone(), sim.part.node_gid.clone(), sim.state()?))
     })
     .unwrap();
-    for (zones, nodes, r) in ranks {
-        for (l, &gz) in zones.iter().enumerate() {
+    for (cells, nodes, r) in ranks {
+        for (l, &gz) in cells.iter().enumerate() {
             let w = vistrum::device::ZV_STRIDE;
-            let lz = sim.part.zone_gid.iter().position(|&x| x == gz).unwrap();
-            assert_eq!(r.zvar[l * w..(l + 1) * w], st.zvar[lz * w..(lz + 1) * w], "3 ranks: zone {gz}");
+            let lz = sim.part.cell_gid.iter().position(|&x| x == gz).unwrap();
+            assert_eq!(r.zvar[l * w..(l + 1) * w], st.zvar[lz * w..(lz + 1) * w], "3 ranks: cell {gz}");
         }
         for (l, &gn) in nodes.iter().enumerate() {
             let ln = sim.part.node_gid.iter().position(|&x| x == gn).unwrap();
-            assert_eq!(r.pp[l], st.pp[ln], "3 ranks: grid point {gn}");
+            assert_eq!(r.pp[l], st.pp[ln], "3 ranks: node {gn}");
         }
     }
     if gpu_available() {
-        let opts = Options { device: DeviceChoice::Gpu, exact: true, output: out_dir("finn_gpu"), quiet: true, ..Default::default() };
+        let opts = Options { device: DeviceChoice::Gpu, exact: true, output: out_dir("byrne_gpu"), quiet: true, ..Default::default() };
         let mut gs = Simulation::new(model, &Serial, opts).unwrap();
         gs.run().unwrap();
         let gs = gs.state().unwrap();
@@ -3974,10 +3974,10 @@ fn creep_with_mohr_coulomb_yield_reaches_the_strength() {
 /// Layers of the new models under a load, then creep with an adapting step.
 const LAYERS: &str = r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [2.0, 2.0, 4.0]
-zones = [3, 3, 8]
+cells = [3, 3, 8]
 [settings]
 gravity = [0.0, 0.0, -9.81]
 [history]
@@ -3985,16 +3985,16 @@ interval = 50
 points = [[1.0, 1.0, 4.0]]
 [[group]]
 name = "dp"
-range = { z = [0.0, 1.0] }
+region = { z = [0.0, 1.0] }
 [[group]]
 name = "dy"
-range = { z = [1.0, 2.0] }
+region = { z = [1.0, 2.0] }
 [[group]]
 name = "bu"
-range = { z = [2.0, 3.0] }
+region = { z = [2.0, 3.0] }
 [[group]]
 name = "pw"
-range = { z = [3.0, 4.0] }
+region = { z = [3.0, 4.0] }
 [[material]]
 name = "dp"
 model = "drucker-prager"
@@ -4007,7 +4007,7 @@ dilation = 5.0
 tension = 1.0e4
 [[material]]
 name = "dy"
-model = "double-yield"
+model = "mohr-coulomb-cap"
 density = 2000.0
 young = 1.0e8
 poisson = 0.3
@@ -4039,19 +4039,19 @@ creep_exponent = 2.0
 [[stage]]
 name = "settle"
 assign = [
-  { range = { group = "dp" }, material = "dp" },
-  { range = { group = "dy" }, material = "dy" },
-  { range = { group = "bu" }, material = "bu" },
-  { range = { group = "pw" }, material = "pw" },
+  { region = { group = "dp" }, material = "dp" },
+  { region = { group = "dy" }, material = "dy" },
+  { region = { group = "bu" }, material = "bu" },
+  { region = { group = "pw" }, material = "pw" },
 ]
 fix = [
-  { range = { z = [0.0, 0.0] }, dof = "xyz" },
-  { range = { x = [0.0, 0.0] }, dof = "x" },
-  { range = { x = [2.0, 2.0] }, dof = "x" },
-  { range = { y = [0.0, 0.0] }, dof = "y" },
-  { range = { y = [2.0, 2.0] }, dof = "y" },
+  { region = { z = [0.0, 0.0] }, dof = "xyz" },
+  { region = { x = [0.0, 0.0] }, dof = "x" },
+  { region = { x = [2.0, 2.0] }, dof = "x" },
+  { region = { y = [0.0, 0.0] }, dof = "y" },
+  { region = { y = [2.0, 2.0] }, dof = "y" },
 ]
-pressure = [{ range = { z = [4.0, 4.0], x = [0.0, 1.0] }, value = 1.2e5 }]
+pressure = [{ region = { z = [4.0, 4.0], x = [0.0, 1.0] }, value = 1.2e5 }]
 solve = { ratio = 1.0e-5 }
 [[stage]]
 name = "creep"
@@ -4078,7 +4078,7 @@ fn new_models_do_not_depend_on_ranks_device_or_restart() {
     let full = sim.state().unwrap();
     assert!(res[1].creep.as_ref().is_some_and(|c| c.time == 2.0e3 && c.time_step > 1.0), "{:?}", res[1].creep);
     for (bit, what) in [(1, "shear"), (vistrum::device::ST_CAP_PAST, "cap")] {
-        assert!(full.zstate.iter().any(|&s| s & bit != 0), "some zones yield ({what})");
+        assert!(full.zstate.iter().any(|&s| s & bit != 0), "some cells yield ({what})");
     }
     let ck = dir.join("checkpoints");
     let mid = std::fs::read_dir(&ck)
@@ -4113,10 +4113,10 @@ fn flow_column(held: f64, entries: &str) -> String {
     format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 10.0]
-zones = [1, 1, 20]
+cells = [1, 1, 20]
 [[material]]
 name = "sand"
 model = "elastic"
@@ -4126,7 +4126,7 @@ mobility = 1.0e-9
 [[stage]]
 name = "flow"
 assign = [{{ material = "sand" }}]
-pore_pressure = [{{ value = 0.0 }}, {{ range = {{ z = [{held:?}, {held:?}] }}, value = 0.0, fix = true }}]
+pore_pressure = [{{ value = 0.0 }}, {{ region = {{ z = [{held:?}, {held:?}] }}, value = 0.0, fix = true }}]
 {entries}
 flow = {{ ratio = 1.0e-10 }}
 solve = {{ steps = 0 }}
@@ -4141,8 +4141,8 @@ fn wells_and_recharge_drive_darcy_flow() {
     // column drained at the base: p = R z / k.
     let (k, q, r) = (1.0e-9, 2.0e-6, 3.0e-7);
     let cases = [
-        ("well", 10.0, format!("well = [{{ range = {{ z = [0.0, 0.0] }}, rate = {q:e} }}]"), q),
-        ("recharge", 0.0, format!("recharge = [{{ range = {{ z = [10.0, 10.0] }}, value = {r:e} }}]"), r),
+        ("well", 10.0, format!("well = [{{ region = {{ z = [0.0, 0.0] }}, rate = {q:e} }}]"), q),
+        ("recharge", 0.0, format!("recharge = [{{ region = {{ z = [10.0, 10.0] }}, value = {r:e} }}]"), r),
     ];
     for (name, held, entries, rate) in cases {
         let (sim, st) = run(&flow_column(held, &entries), DeviceChoice::Cpu, name);
@@ -4166,7 +4166,7 @@ fn wells_and_recharge_drive_darcy_flow() {
         .unwrap();
         for (gids, pp) in parts {
             for (g, p) in gids.iter().zip(pp) {
-                assert_eq!(by_gid[g], p, "{name}: 3 ranks differ at grid point {g}");
+                assert_eq!(by_gid[g], p, "{name}: 3 ranks differ at node {g}");
             }
         }
         if gpu_available() {
@@ -4179,20 +4179,20 @@ fn wells_and_recharge_drive_darcy_flow() {
     }
 }
 
-/// A 1 x 1 x 10 column (40 zones) of silt with a van Genuchten retention
+/// A 1 x 1 x 10 column (40 cells) of silt with a van Genuchten retention
 /// curve and gravity, with the stage entries `entries`.
 fn unsaturated_column(entries: &str) -> String {
     unsaturated_column_of(40, entries)
 }
 
-fn unsaturated_column_of(zones: usize, entries: &str) -> String {
+fn unsaturated_column_of(cells: usize, entries: &str) -> String {
     format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 10.0]
-zones = [1, 1, {zones}]
+cells = [1, 1, {cells}]
 [settings]
 gravity = [0.0, 0.0, -9.81]
 [[material]]
@@ -4208,11 +4208,11 @@ retention = {{ alpha = 1.0e-4, n = 1.8, residual = 0.1 }}
 name = "flow"
 assign = [{{ material = "silt" }}]
 fix = [
-  {{ range = {{ z = [0.0, 0.0] }}, dof = "xyz" }},
-  {{ range = {{ x = [0.0, 0.0] }}, dof = "x" }},
-  {{ range = {{ x = [1.0, 1.0] }}, dof = "x" }},
-  {{ range = {{ y = [0.0, 0.0] }}, dof = "y" }},
-  {{ range = {{ y = [1.0, 1.0] }}, dof = "y" }},
+  {{ region = {{ z = [0.0, 0.0] }}, dof = "xyz" }},
+  {{ region = {{ x = [0.0, 0.0] }}, dof = "x" }},
+  {{ region = {{ x = [1.0, 1.0] }}, dof = "x" }},
+  {{ region = {{ y = [0.0, 0.0] }}, dof = "y" }},
+  {{ region = {{ y = [1.0, 1.0] }}, dof = "y" }},
 ]
 {entries}
 "#
@@ -4235,7 +4235,7 @@ fn unsaturated_column_drains_to_hydrostatic_suction_and_carries_its_weight() {
     // soil and its water (Bishop: suctions act times the saturation).
     let w = 1000.0 * 9.81;
     let src = unsaturated_column(&format!(
-        "water_table = 10.0\npore_pressure = [{{ range = {{ z = [0.0, 0.0] }}, value = {}, fix = true }}]\nflow = {{ ratio = 1.0e-9, max_steps = 500000 }}\nsolve = {{ ratio = 1.0e-7 }}",
+        "water_table = 10.0\npore_pressure = [{{ region = {{ z = [0.0, 0.0] }}, value = {}, fix = true }}]\nflow = {{ ratio = 1.0e-9, max_steps = 500000 }}\nsolve = {{ ratio = 1.0e-7 }}",
         4.0 * w
     ));
     let (sim, st) = run(&src, DeviceChoice::Cpu, "unsat_drain");
@@ -4246,14 +4246,14 @@ fn unsaturated_column_drains_to_hydrostatic_suction_and_carries_its_weight() {
         assert!((st.sat[n] - silt_saturation(p)).abs() < 1e-6, "z {z}: saturation {} vs {}", st.sat[n], silt_saturation(p));
     }
     assert!(st.sat.iter().any(|&s| s < 0.5), "the top dries: {:?}", st.sat);
-    // Weight above each zone center: density + porosity x saturation x water.
+    // Weight above each cell center: density + porosity x saturation x water.
     let unit = |z: f64| 9.81 * (1600.0 + 0.4 * 1000.0 * silt_saturation(w * (4.0 - z)));
-    for l in 0..sim.part.zone_count() {
+    for l in 0..sim.part.cell_count() {
         let zc = sim.part.centroid(l)[2];
         let steps = 2000;
         let h = (10.0 - zc) / steps as f64;
         let weight: f64 = (0..steps).map(|i| unit(zc + (i as f64 + 0.5) * h) * h).sum();
-        let szz = zone_stress(&sim, &st, l)[2];
+        let szz = cell_stress(&sim, &st, l)[2];
         assert!((szz + weight).abs() < 2e-3 * weight.max(2000.0), "z {zc}: total stress {szz} vs {}", -weight);
     }
 }
@@ -4266,7 +4266,7 @@ fn steady_infiltration_matches_the_richards_equation() {
     let (w, r) = (1000.0 * 9.81, 2.0e-7);
     let k = 1.0e-6 / w;
     let entries = format!(
-        "water_table = 0.0\npore_pressure = [{{ range = {{ z = [0.0, 0.0] }}, value = 0.0, fix = true }}]\nrecharge = [{{ range = {{ z = [10.0, 10.0] }}, value = {r:e} }}]\nflow = {{ ratio = 1.0e-10, max_steps = 500000 }}\nsolve = {{ steps = 0 }}"
+        "water_table = 0.0\npore_pressure = [{{ region = {{ z = [0.0, 0.0] }}, value = 0.0, fix = true }}]\nrecharge = [{{ region = {{ z = [10.0, 10.0] }}, value = {r:e} }}]\nflow = {{ ratio = 1.0e-10, max_steps = 500000 }}\nsolve = {{ steps = 0 }}"
     );
     let kr = |p: f64| {
         let se = (silt_saturation(p) - 0.1) / 0.9;
@@ -4287,11 +4287,11 @@ fn steady_infiltration_matches_the_richards_equation() {
     };
     let far = exact(10.0);
     assert!((kr(far) / (r / (k * w)) - 1.0).abs() < 0.05, "far above the table the flux is gravity-driven");
-    // The error at whole meters, on 40 and 80 zones: upstream weighting of
-    // the relative permeability is first order in the zone size.
+    // The error at whole meters, on 40 and 80 cells: upstream weighting of
+    // the relative permeability is first order in the cell size.
     let mut errors = Vec::new();
-    for (zones, name) in [(40, "unsat_infiltration"), (80, "unsat_infiltration_fine")] {
-        let (sim, st) = run(&unsaturated_column_of(zones, &entries), DeviceChoice::Cpu, name);
+    for (cells, name) in [(40, "unsat_infiltration"), (80, "unsat_infiltration_fine")] {
+        let (sim, st) = run(&unsaturated_column_of(cells, &entries), DeviceChoice::Cpu, name);
         let mut e: f64 = 0.0;
         for n in 0..sim.part.node_count() {
             let z = sim.part.pos[3 * n + 2];
@@ -4311,8 +4311,8 @@ fn transient_unsaturated_flow_does_not_depend_on_ranks_or_device() {
     // Drainage over time with recharge on part of the top, on a 2 x 2 x 20
     // grid: pore pressures, saturations and displacements alike on 1 and 3
     // ranks and on the GPU.
-    let src = unsaturated_column("water_table = 8.0\npore_pressure = [{ range = { z = [0.0, 0.0] }, value = 0.0, fix = true }]\nrecharge = [{ range = { z = [10.0, 10.0], x = [0.0, 0.5] }, value = 1.0e-7 }]\nflow = { time = 2.0e4 }\nsolve = { ratio = 1.0e-6 }")
-        .replace("size = [1.0, 1.0, 10.0]\nzones = [1, 1, 40]", "size = [1.0, 1.0, 10.0]\nzones = [2, 2, 20]")
+    let src = unsaturated_column("water_table = 8.0\npore_pressure = [{ region = { z = [0.0, 0.0] }, value = 0.0, fix = true }]\nrecharge = [{ region = { z = [10.0, 10.0], x = [0.0, 0.5] }, value = 1.0e-7 }]\nflow = { time = 2.0e4 }\nsolve = { ratio = 1.0e-6 }")
+        .replace("size = [1.0, 1.0, 10.0]\ncells = [1, 1, 40]", "size = [1.0, 1.0, 10.0]\ncells = [2, 2, 20]")
         .replace("[[material]]", "[water]\nbulk = 2.0e7\n[[material]]");
     let model = Model::parse(&src).unwrap();
     let mut results = Vec::new();
@@ -4347,16 +4347,16 @@ fn transient_unsaturated_flow_does_not_depend_on_ranks_or_device() {
     }
 }
 
-/// A saturated cube (2 x 2 x 2 zones) heated by 10 K by a heat source,
+/// A saturated cube (2 x 2 x 2 cells) heated by 10 K by a heat source,
 /// then solved undrained, with the fixities `fix`.
 fn heated_cube(fix: &str, load: &str) -> String {
     format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 1.0]
-zones = [2, 2, 2]
+cells = [2, 2, 2]
 [water]
 expansion = 2.0e-4
 [[material]]
@@ -4391,11 +4391,11 @@ fn heating_pressurizes_the_pore_water() {
     // confining pressure so that its forces, and the ratio, are not zero.)
     let (kw, bw, a, n, dt) = (2.0e9, 2.0e-4, 1.0e-5, 0.4, 10.0);
     let k = 1.0e8 / (3.0 * (1.0 - 2.0 * 0.25));
-    let all = "{ range = { x = [0.0, 0.0] }, dof = \"x\" }, { range = { x = [1.0, 1.0] }, dof = \"x\" }, { range = { y = [0.0, 0.0] }, dof = \"y\" }, { range = { y = [1.0, 1.0] }, dof = \"y\" }, { range = { z = [0.0, 0.0] }, dof = \"z\" }, { range = { z = [1.0, 1.0] }, dof = \"z\" }";
-    let rollers = "{ range = { x = [0.0, 0.0] }, dof = \"x\" }, { range = { y = [0.0, 0.0] }, dof = \"y\" }, { range = { z = [0.0, 0.0] }, dof = \"z\" }";
+    let all = "{ region = { x = [0.0, 0.0] }, dof = \"x\" }, { region = { x = [1.0, 1.0] }, dof = \"x\" }, { region = { y = [0.0, 0.0] }, dof = \"y\" }, { region = { y = [1.0, 1.0] }, dof = \"y\" }, { region = { z = [0.0, 0.0] }, dof = \"z\" }, { region = { z = [1.0, 1.0] }, dof = \"z\" }";
+    let rollers = "{ region = { x = [0.0, 0.0] }, dof = \"x\" }, { region = { y = [0.0, 0.0] }, dof = \"y\" }, { region = { z = [0.0, 0.0] }, dof = \"z\" }";
     let confined = kw * (bw + 3.0 * a * (1.0 - n) / n) * dt;
     let free = kw * (bw - 3.0 * a) * dt / (1.0 + kw / (n * k));
-    let load = "initial_stress = [{ xx = -1.0e5, yy = -1.0e5, zz = -1.0e5 }]\npressure = [{ range = { x = [1.0, 1.0] }, value = 1.0e5 }, { range = { y = [1.0, 1.0] }, value = 1.0e5 }, { range = { z = [1.0, 1.0] }, value = 1.0e5 }]";
+    let load = "initial_stress = [{ xx = -1.0e5, yy = -1.0e5, zz = -1.0e5 }]\npressure = [{ region = { x = [1.0, 1.0] }, value = 1.0e5 }, { region = { y = [1.0, 1.0] }, value = 1.0e5 }, { region = { z = [1.0, 1.0] }, value = 1.0e5 }]";
     for (name, fix, load, p) in [("tp_confined", all, "", confined), ("tp_free", rollers, load, free)] {
         let (_, st) = run(&heated_cube(fix, load), DeviceChoice::Cpu, name);
         for (i, (&t, &pp)) in st.temp.iter().zip(&st.pp).enumerate() {
@@ -4412,11 +4412,11 @@ fn heating_pressurizes_the_pore_water() {
 fn thermal_pressurization_does_not_depend_on_ranks_or_device() {
     // A 2 x 2 x 6 column heated in its lower third: temperatures, pore
     // pressures and displacements alike on 1 and 3 ranks and on the GPU.
-    let rollers = "{ range = { x = [0.0, 0.0] }, dof = \"x\" }, { range = { y = [0.0, 0.0] }, dof = \"y\" }, { range = { z = [0.0, 0.0] }, dof = \"z\" }";
-    let load = "initial_stress = [{ xx = -1.0e5, yy = -1.0e5, zz = -1.0e5 }]\npressure = [{ range = { x = [1.0, 1.0] }, value = 1.0e5 }, { range = { y = [1.0, 1.0] }, value = 1.0e5 }, { range = { z = [3.0, 3.0] }, value = 1.0e5 }]";
+    let rollers = "{ region = { x = [0.0, 0.0] }, dof = \"x\" }, { region = { y = [0.0, 0.0] }, dof = \"y\" }, { region = { z = [0.0, 0.0] }, dof = \"z\" }";
+    let load = "initial_stress = [{ xx = -1.0e5, yy = -1.0e5, zz = -1.0e5 }]\npressure = [{ region = { x = [1.0, 1.0] }, value = 1.0e5 }, { region = { y = [1.0, 1.0] }, value = 1.0e5 }, { region = { z = [3.0, 3.0] }, value = 1.0e5 }]";
     let src = heated_cube(rollers, load)
-        .replace("size = [1.0, 1.0, 1.0]\nzones = [2, 2, 2]", "size = [1.0, 1.0, 3.0]\nzones = [2, 2, 6]")
-        .replace("heat_source = [{ power = 2.0e3 }]", "heat_source = [{ range = { z = [0.0, 1.0] }, power = 2.0e3 }]");
+        .replace("size = [1.0, 1.0, 1.0]\ncells = [2, 2, 2]", "size = [1.0, 1.0, 3.0]\ncells = [2, 2, 6]")
+        .replace("heat_source = [{ power = 2.0e3 }]", "heat_source = [{ region = { z = [0.0, 1.0] }, power = 2.0e3 }]");
     let model = Model::parse(&src).unwrap();
     let mut results = Vec::new();
     for ranks in [1, 3] {
@@ -4452,8 +4452,8 @@ fn thermal_pressurization_does_not_depend_on_ranks_or_device() {
     }
 }
 
-/// A saturated 20 m column (1 x 1 x 80 zones, porosity 0.4, water bulk
-/// modulus 2e8 Pa) on a quiet base that keeps its rollers, without
+/// A saturated 20 m column (1 x 1 x 80 cells, porosity 0.4, water bulk
+/// modulus 2e8 Pa) on an absorbing base that keeps its rollers, without
 /// gravity, at a pore pressure and confining stress of 2e5 Pa (so that the
 /// water stays in compression), with a Hann pulse of 1e4 Pa (0.025 s) on
 /// its top in an undrained dynamic stage.
@@ -4469,10 +4469,10 @@ fn undrained_pulse_column() -> String {
     format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 20.0]
-zones = [1, 1, 80]
+cells = [1, 1, 80]
 [settings]
 gravity = [0.0, 0.0, 0.0]
 [water]
@@ -4493,15 +4493,15 @@ points = [[0.0, 0.0, 10.0], [0.0, 0.0, 0.0]]
 [[stage]]
 name = "saturate"
 assign = [{{ material = "soil" }}]
-fix = [{{ dof = "xy" }}, {{ range = {{ z = [0.0, 0.0] }}, dof = "xyz" }}]
+fix = [{{ dof = "xy" }}, {{ region = {{ z = [0.0, 0.0] }}, dof = "xyz" }}]
 pore_pressure = [{{ value = 2.0e5 }}]
 initial_stress = [{{ xx = -2.0e5, yy = -2.0e5, zz = -2.0e5 }}]
-pressure = [{{ range = {{ z = [20.0, 20.0] }}, value = 2.0e5 }}]
+pressure = [{{ region = {{ z = [20.0, 20.0] }}, value = 2.0e5 }}]
 solve = {{ ratio = 1.0e-9 }}
 [[stage]]
 name = "pulse"
-quiet = [{{ range = {{ z = [0.0, 0.0] }}, dof = "z" }}]
-pressure = [{{ range = {{ z = [20.0, 20.0] }}, value = 1.0e4, motion = "pulse" }}]
+absorbing = [{{ region = {{ z = [0.0, 0.0] }}, dof = "z" }}]
+pressure = [{{ region = {{ z = [20.0, 20.0] }}, value = 1.0e4, motion = "pulse" }}]
 undrained = true
 dynamic = {{ time = 0.12 }}
 "#,
@@ -4514,7 +4514,7 @@ fn undrained_dynamic_pore_pressures_follow_the_wave() {
     // The pulse travels at the undrained wave speed Cp = sqrt((K + 4G/3 +
     // Kw/n) / rho) (rho with the pore water), with particle velocity p /
     // (rho Cp) and pore pressure p (Kw/n) / (K + 4G/3 + Kw/n), and leaves
-    // through the quiet base (of undrained impedance) without reflection.
+    // through the absorbing base (of undrained impedance) without reflection.
     let (rho, g, k, kwn) = (2000.0 + 0.4 * 1000.0f64, 2.0e7, 3.3333333e7, 2.0e8 / 0.4);
     let mu = k + 4.0 * g / 3.0 + kwn;
     let cp = (mu / rho).sqrt();
@@ -4550,11 +4550,11 @@ fn undrained_dynamic_pore_pressures_follow_the_wave() {
 }
 
 /// A 10 m deep site of two layers (stiff below 5 m, soft above) under
-/// gravity, 0.25 m zones: a plane-strain slice `width` m wide (`zones_x`
-/// zones, held in y), with `fix` in the gravity stage and `dynamic` (a Hann
+/// gravity, 0.25 m cells: a plane-strain slice `width` m wide (`cells_x`
+/// cells, held in y), with `fix` in the gravity stage and `dynamic` (a Hann
 /// pulse "pulse" of 0.05 s) in the second, recording the velocities at
 /// `points`.
-fn layered_site(width: f64, zones_x: usize, fix: &str, dynamic: &str, points: &str) -> String {
+fn layered_site(width: f64, cells_x: usize, fix: &str, dynamic: &str, points: &str) -> String {
     let d = 0.05;
     let pts: Vec<String> = (0..=50)
         .map(|i| {
@@ -4565,10 +4565,10 @@ fn layered_site(width: f64, zones_x: usize, fix: &str, dynamic: &str, points: &s
     format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [{width}, 1.0, 10.0]
-zones = [{zones_x}, 1, 40]
+cells = [{cells_x}, 1, 40]
 [settings]
 gravity = [0.0, 0.0, -9.81]
 [[material]]
@@ -4591,7 +4591,7 @@ interval = 1
 points = {points}
 [[stage]]
 name = "gravity"
-assign = [{{ material = "stiff" }}, {{ range = {{ z = [5.0, 10.0] }}, material = "soft" }}]
+assign = [{{ material = "stiff" }}, {{ region = {{ z = [5.0, 10.0] }}, material = "soft" }}]
 fix = [{fix}]
 solve = {{ ratio = 1.0e-9 }}
 [[stage]]
@@ -4605,15 +4605,15 @@ dynamic = {{ time = 0.4 }}
 
 #[test]
 fn free_field_sides_let_a_layered_site_respond_as_its_column() {
-    // A shear and compression pulse through a quiet base: with free-field
-    // sides, every grid point of the slice moves as the one-dimensional
+    // A shear and compression pulse through an absorbing base: with free-field
+    // sides, every node of the slice moves as the one-dimensional
     // column of the same layers (shear: a column free in x only;
     // compression: one free in z only), at the middle and at the sides;
     // with rollers instead the sides cannot shear.
-    let sides = "{ range = { x = [0.0, 0.0] }, dof = \"x\" }, { range = { x = [10.0, 10.0] }, dof = \"x\" }";
-    let held = format!("{{ dof = \"y\" }}, {sides}, {{ range = {{ z = [0.0, 0.0] }}, dof = \"xyz\" }}");
-    let base = "quiet = [{ range = { z = [0.0, 0.0] }, velocity = [0.01, 0.0, 0.005], motion = \"pulse\", dof = \"xz\" }]";
-    let ff = "free_field = [{ range = { x = [0.0, 0.0] }, dof = \"xz\" }, { range = { x = [10.0, 10.0] }, dof = \"xz\" }]";
+    let sides = "{ region = { x = [0.0, 0.0] }, dof = \"x\" }, { region = { x = [10.0, 10.0] }, dof = \"x\" }";
+    let held = format!("{{ dof = \"y\" }}, {sides}, {{ region = {{ z = [0.0, 0.0] }}, dof = \"xyz\" }}");
+    let base = "absorbing = [{ region = { z = [0.0, 0.0] }, velocity = [0.01, 0.0, 0.005], motion = \"pulse\", dof = \"xz\" }]";
+    let ff = "free_field = [{ region = { x = [0.0, 0.0] }, dof = \"xz\" }, { region = { x = [10.0, 10.0] }, dof = \"xz\" }]";
     let points = "[[5.0, 0.0, 10.0], [0.0, 0.0, 10.0], [5.0, 0.0, 5.0], [10.0, 0.0, 2.5]]";
     let site = layered_site(10.0, 10, &held, &format!("{base}\n{ff}"), points);
     let rollers = layered_site(10.0, 10, &held, base, points);
@@ -4621,15 +4621,15 @@ fn free_field_sides_let_a_layered_site_respond_as_its_column() {
     let shear = layered_site(
         1.0,
         1,
-        "{ dof = \"yz\" }, { range = { z = [0.0, 0.0] }, dof = \"xyz\" }",
-        "quiet = [{ range = { z = [0.0, 0.0] }, velocity = [0.01, 0.0, 0.0], motion = \"pulse\", dof = \"x\" }]",
+        "{ dof = \"yz\" }, { region = { z = [0.0, 0.0] }, dof = \"xyz\" }",
+        "absorbing = [{ region = { z = [0.0, 0.0] }, velocity = [0.01, 0.0, 0.0], motion = \"pulse\", dof = \"x\" }]",
         col,
     );
     let compression = layered_site(
         1.0,
         1,
-        "{ dof = \"xy\" }, { range = { z = [0.0, 0.0] }, dof = \"xyz\" }",
-        "quiet = [{ range = { z = [0.0, 0.0] }, velocity = [0.0, 0.0, 0.005], motion = \"pulse\", dof = \"z\" }]",
+        "{ dof = \"xy\" }, { region = { z = [0.0, 0.0] }, dof = \"xyz\" }",
+        "absorbing = [{ region = { z = [0.0, 0.0] }, velocity = [0.0, 0.0, 0.005], motion = \"pulse\", dof = \"z\" }]",
         col,
     );
     for (src, name) in [(&site, "ff_site"), (&rollers, "ff_rollers"), (&shear, "ff_shear"), (&compression, "ff_compression")] {
@@ -4685,8 +4685,8 @@ name = "load"
 assign = [{{ material = "rock" }}]
 fix = [{{ dof = "xyz" }}]
 install = ["beam"]
-structure_fix = [{{ structure = "beam", range = {{ x = [10.0, 10.0] }}, dof = "xyz", rotation = "xyz" }}, {{ structure = "beam", range = {{ x = [12.0, 12.0] }}, dof = "xyz" }}]
-structure_load = [{{ structure = "beam", range = {{ x = [11.0, 11.0] }}, force = [0.0, 0.0, -{p}] }}]
+structure_fix = [{{ structure = "beam", region = {{ x = [10.0, 10.0] }}, dof = "xyz", rotation = "xyz" }}, {{ structure = "beam", region = {{ x = [12.0, 12.0] }}, dof = "xyz" }}]
+structure_load = [{{ structure = "beam", region = {{ x = [11.0, 11.0] }}, force = [0.0, 0.0, -{p}] }}]
 solve = {solve}
 "#
     )
@@ -4723,14 +4723,14 @@ fn propped_beam_forms_plastic_hinges_and_collapses_at_six_mp_over_l() {
 #[test]
 fn simply_supported_plate_has_the_navier_deflection_and_moment() {
     // A 2 m square shell, 0.02 m thick (outside the mesh: no links), on
-    // simple supports, under 10 kPa as forces q h^2 at its grid points (the
+    // simple supports, under 10 kPa as forces q h^2 at its nodes (the
     // supported ones carry theirs to the supports): the centre deflects by
     // the Navier series, and the moment of the triangle nearest it (from
     // its centroid) is the series' there, about 0.0479 q a^2.
     let n = 16;
     let (q, a, e, t, nu) = (1.0e4, 2.0, 2.0e11, 0.02, 0.3);
     let h = a / n as f64;
-    let support = |r: &str| format!("{{ structure = \"plate\", range = {{ {r} }}, dof = \"xyz\" }}");
+    let support = |r: &str| format!("{{ structure = \"plate\", region = {{ {r} }}, dof = \"xyz\" }}");
     let src = format!(
         r#"{SMALL_BLOCK}
 [[structure]]
@@ -4812,8 +4812,8 @@ name = "pull"
 assign = [{{ material = "rock" }}]
 fix = [{{ dof = "xyz" }}]
 install = ["tube"]
-structure_fix = [{{ structure = "tube", range = {{ z = [0.0, 0.0] }}, dof = "xyz" }}]
-structure_load = [{{ structure = "tube", range = {{ z = [{l:?}, {l:?}] }}, force = [0.0, 0.0, {f:e}] }}]
+structure_fix = [{{ structure = "tube", region = {{ z = [0.0, 0.0] }}, dof = "xyz" }}]
+structure_load = [{{ structure = "tube", region = {{ z = [{l:?}, {l:?}] }}, force = [0.0, 0.0, {f:e}] }}]
 solve = {{ ratio = 1.0e-10, max_steps = 200000 }}
 "#
     );
@@ -4844,10 +4844,10 @@ fn liner_model(stages: &str) -> String {
     format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 1.0]
-zones = [2, 2, 2]
+cells = [2, 2, 2]
 [settings]
 gravity = [0.0, 0.0, 0.0]
 [[material]]
@@ -4883,8 +4883,8 @@ fn liner_springs_carry_pressure_and_shear_up_to_their_strength() {
     // overshoots to nearly twice its value, still below the 20 kPa tensile
     // strength), 22.5 kPa pulls it off.
     let stage = |name: &str, t: [f64; 3]| {
-        let load = |range: &str, a: f64| {
-            format!("{{ structure = \"lining\", range = {{ {range} }}, force = [{:e}, {:e}, {:e}] }}", t[0] * a, t[1] * a, t[2] * a)
+        let load = |region: &str, a: f64| {
+            format!("{{ structure = \"lining\", region = {{ {region} }}, force = [{:e}, {:e}, {:e}] }}", t[0] * a, t[1] * a, t[2] * a)
         };
         let mut l = vec![load("", 1.0 / 16.0)];
         for r in ["x = [0.0, 0.0]", "x = [1.0, 1.0]", "y = [0.0, 0.0]", "y = [1.0, 1.0]"] {
@@ -4954,10 +4954,10 @@ fn geogrid_pulls_out_at_its_frictional_strength_and_does_not_depend_on_ranks_or_
     let src = format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [4.0, 1.0, 2.0]
-zones = [8, 1, 2]
+cells = [8, 1, 2]
 [settings]
 gravity = [0.0, 0.0, 0.0]
 [[material]]
@@ -4980,11 +4980,11 @@ assign = [{{ material = "soil" }}]
 initial_stress = [{{ xx = -3.0e5, yy = -3.0e5, zz = -1.0e5 }}]
 fix = [{{ dof = "xyz" }}]
 install = ["grid"]
-structure_fix = [{{ structure = "grid", range = {{ x = [5.0, 5.0] }}, dof = "x", velocity = [1.0e-6, 0.0, 0.0] }}]
+structure_fix = [{{ structure = "grid", region = {{ x = [5.0, 5.0] }}, dof = "x", velocity = [1.0e-6, 0.0, 0.0] }}]
 solve = {{ steps = 4000 }}
 [[stage]]
 name = "hold"
-structure_fix = [{{ structure = "grid", range = {{ x = [5.0, 5.0] }}, dof = "x" }}]
+structure_fix = [{{ structure = "grid", region = {{ x = [5.0, 5.0] }}, dof = "x" }}]
 solve = {{ ratio = 1.0e-9 }}
 "#,
         cells.join(", ")
@@ -5033,27 +5033,27 @@ solve = {{ ratio = 1.0e-9 }}
     }
 }
 
-/// A block 2 m long (zones of 1 m) on a fixed base 8 m long, pressed by
+/// A block 2 m long (cells of 1 m) on a fixed base 8 m long, pressed by
 /// 100 kPa, with a large-sliding interface (friction 30 degrees) between
 /// them; `push` stages follow. The
-/// upper group holds the null zones beside the block too, so that the
+/// upper group holds the empty cells beside the block too, so that the
 /// interface parts the grid along the whole base.
 fn sliding_block(push: &str) -> String {
     format!(
         r#"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [8.0, 1.0, 2.0]
-zones = [8, 1, 2]
+cells = [8, 1, 2]
 [settings]
 gravity = [0.0, 0.0, 0.0]
 [[group]]
 name = "base"
-range = {{ z = [0.0, 1.0] }}
+region = {{ z = [0.0, 1.0] }}
 [[group]]
 name = "block"
-range = {{ z = [1.0, 2.0] }}
+region = {{ z = [1.0, 2.0] }}
 [[material]]
 name = "rock"
 model = "elastic"
@@ -5062,16 +5062,16 @@ poisson = 0.25
 [[interface]]
 name = "slide"
 between = ["block", "base"]
-range = {{ z = [1.0, 1.0] }}
+region = {{ z = [1.0, 1.0] }}
 sliding = "large"
 normal_stiffness = 1.0e10
 shear_stiffness = 1.0e10
 friction = 30.0
 [[stage]]
 name = "press"
-assign = [{{ material = "rock" }}, {{ material = "null", range = {{ x = [2.0, 8.0], z = [1.0, 2.0] }} }}]
-fix = [{{ range = {{ group = "base" }}, dof = "xyz" }}, {{ dof = "y" }}]
-pressure = [{{ range = {{ x = [0.0, 2.0], z = [2.0, 2.0] }}, value = 1.0e5 }}]
+assign = [{{ material = "rock" }}, {{ material = "none", region = {{ x = [2.0, 8.0], z = [1.0, 2.0] }} }}]
+fix = [{{ region = {{ group = "base" }}, dof = "xyz" }}, {{ dof = "y" }}]
+pressure = [{{ region = {{ x = [0.0, 2.0], z = [2.0, 2.0] }}, value = 1.0e5 }}]
 solve = {{ ratio = 1.0e-8 }}
 {push}"#
     )
@@ -5096,7 +5096,7 @@ fn contact_totals(sim: &Simulation, cvar: &[f64]) -> (f64, f64, f64) {
 fn block_slides_along_its_base_beyond_its_length_with_coulomb_friction() {
     let push = r#"[[stage]]
 name = "push"
-fix = [{ range = { group = "block", x = [0.0, 0.0], z = [1.0, 2.0] }, dof = "x", velocity = [2.5e-4, 0.0, 0.0] }]
+fix = [{ region = { group = "block", x = [0.0, 0.0], z = [1.0, 2.0] }, dof = "x", velocity = [2.5e-4, 0.0, 0.0] }]
 solve = { steps = 10000 }
 "#;
     // Pressed: the contact carries the pressure (areas of the deformed
@@ -5153,8 +5153,8 @@ solve = { steps = 10000 }
     assert!(again.cvar == st.cvar && again.disp == st.disp, "restart: contacts differ");
 }
 
-/// A Gmsh mesh of two separate grids: a base 4 m long (zones of 1 m) and,
-/// 1 mm above it and half a zone along, a block of one zone.
+/// A Gmsh mesh of two separate grids: a base 4 m long (cells of 1 m) and,
+/// 1 mm above it and half a cell along, a block of one cell.
 fn separate_grids_msh() -> String {
     let mut nodes = Vec::new();
     let mut elems = Vec::new();
@@ -5207,7 +5207,7 @@ poisson = 0.25
 [[interface]]
 name = "contact"
 between = ["block", "base"]
-range = {{ z = [0.99, 1.01] }}
+region = {{ z = [0.99, 1.01] }}
 sliding = "large"
 normal_stiffness = 1.0e10
 shear_stiffness = 1.0e10
@@ -5216,7 +5216,7 @@ tension = 1.0e6
 [[stage]]
 name = "land"
 assign = [{{ material = "rock" }}]
-fix = [{{ range = {{ group = "base" }}, dof = "xyz" }}, {{ dof = "y" }}]
+fix = [{{ region = {{ group = "base" }}, dof = "xyz" }}, {{ dof = "y" }}]
 solve = {{ ratio = 1.0e-9, max_steps = 200000 }}
 "#
     );
@@ -5253,8 +5253,8 @@ solve = {{ ratio = 1.0e-9, max_steps = 200000 }}
 }
 
 /// A quarter of a thick-walled cylinder (radii 1 and 10, plane strain)
-/// drawn as an extrusion: two blocks of `n` x `n` zones from the bore to
-/// r = 9 (growing by 1.1 outwards) and a ring of one zone to r = 10 (group
+/// drawn as an extrusion: two blocks of `n` x `n` cells from the bore to
+/// r = 9 (growing by 1.1 outwards) and a ring of one cell to r = 10 (group
 /// "outer"), with circular sides.
 fn thick_cylinder(n: usize) -> String {
     let c = std::f64::consts::FRAC_1_SQRT_2;
@@ -5269,17 +5269,17 @@ fn thick_cylinder(n: usize) -> String {
 type = "extrusion"
 points = [{}]
 blocks = [
-  {{ corners = [0, 3, 4, 1], zones = [{n}, {n}], ratio = [1.1, 1.0], group = "rock" }},
-  {{ corners = [1, 4, 5, 2], zones = [{n}, {n}], ratio = [1.1, 1.0], group = "rock" }},
-  {{ corners = [3, 6, 7, 4], zones = [1, {n}], group = "outer" }},
-  {{ corners = [4, 7, 8, 5], zones = [1, {n}], group = "outer" }},
+  {{ corners = [0, 3, 4, 1], cells = [{n}, {n}], ratio = [1.1, 1.0], group = "rock" }},
+  {{ corners = [1, 4, 5, 2], cells = [{n}, {n}], ratio = [1.1, 1.0], group = "rock" }},
+  {{ corners = [3, 6, 7, 4], cells = [1, {n}], group = "outer" }},
+  {{ corners = [4, 7, 8, 5], cells = [1, {n}], group = "outer" }},
 ]
 arcs = [
   {{ points = [0, 1], center = [0.0, 0.0] }}, {{ points = [1, 2], center = [0.0, 0.0] }},
   {{ points = [3, 4], center = [0.0, 0.0] }}, {{ points = [4, 5], center = [0.0, 0.0] }},
   {{ points = [6, 7], center = [0.0, 0.0] }}, {{ points = [7, 8], center = [0.0, 0.0] }},
 ]
-extrude = {{ y = [0.0, 1.0], zones = 1 }}
+extrude = {{ y = [0.0, 1.0], cells = 1 }}
 [settings]
 gravity = [0.0, 0.0, 0.0]
 [[material]]
@@ -5290,8 +5290,8 @@ poisson = 0.25
 [[stage]]
 name = "load"
 assign = [{{ material = "rock" }}]
-fix = [{{ range = {{ x = [0.0, 0.0] }}, dof = "x" }}, {{ range = {{ z = [0.0, 0.0] }}, dof = "z" }}, {{ dof = "y" }}]
-pressure = [{{ range = {{ group = "outer" }}, value = 1.0e6 }}]
+fix = [{{ region = {{ x = [0.0, 0.0] }}, dof = "x" }}, {{ region = {{ z = [0.0, 0.0] }}, dof = "z" }}, {{ dof = "y" }}]
+pressure = [{{ region = {{ group = "outer" }}, value = 1.0e6 }}]
 solve = {{ ratio = 1.0e-9, max_steps = 400000 }}
 "#,
         pts.join(", ")
@@ -5306,8 +5306,8 @@ fn drawn_thick_cylinder_closes_by_the_lame_solution() {
     let mut errors = Vec::new();
     for n in [8, 16] {
         let (sim, st) = run(&thick_cylinder(n), DeviceChoice::Cpu, &format!("lame_{n}"));
-        assert_eq!(sim.part.global_zones as usize, 2 * n * n + 2 * n);
-        // The grid point of the bore on the x axis.
+        assert_eq!(sim.part.global_cells as usize, 2 * n * n + 2 * n);
+        // The node of the bore on the x axis.
         let k = (0..sim.part.node_count()).find(|&k| sim.part.point(k) == [1.0, 0.0, 0.0]).unwrap();
         let u = -st.disp[3 * k];
         errors.push((u / exact - 1.0).abs());

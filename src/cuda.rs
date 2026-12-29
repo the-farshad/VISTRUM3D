@@ -26,23 +26,23 @@ pub fn device_count() -> Result<usize> {
 }
 
 struct Kernels {
-    zone_update: CudaFunction,
+    cell_update: CudaFunction,
     node_gather: CudaFunction,
     node_update: CudaFunction,
     pack: CudaFunction,
     combine: CudaFunction,
     reduce_ratio: CudaFunction,
-    zone_flow: CudaFunction,
+    cell_flow: CudaFunction,
     node_flow: CudaFunction,
-    zone_volume: CudaFunction,
+    cell_volume: CudaFunction,
     node_dynamic: CudaFunction,
     interface_pair: CudaFunction,
     interface_node: CudaFunction,
     link_gather: CudaFunction,
     link_node: CudaFunction,
     node_pick: CudaFunction,
-    zone_stress_norm: CudaFunction,
-    zone_heat: CudaFunction,
+    cell_stress_norm: CudaFunction,
+    cell_heat: CudaFunction,
     node_heat: CudaFunction,
 }
 
@@ -50,7 +50,7 @@ struct Kernels {
 struct Links {
     nl: i32,
     count: i32,
-    lzone: CudaSlice<i32>,
+    lcell: CudaSlice<i32>,
     lw: CudaSlice<f64>,
     lt: CudaSlice<f64>,
     nodes: CudaSlice<i32>,
@@ -61,7 +61,7 @@ struct Links {
     out: CudaSlice<f64>,
 }
 
-/// Contact grid points on the GPU (see `device::ContactData`).
+/// Contact nodes on the GPU (see `device::ContactData`).
 struct Contacts {
     count: i32,
     nodes: CudaSlice<i32>,
@@ -108,9 +108,9 @@ pub struct CudaDevice {
     k: Kernels,
     nz: i32,
     nn: i32,
-    /// Number of sent zone corners.
+    /// Number of sent cell corners.
     nx: i32,
-    /// Assembly at shared grid points (see `partition::Assembly`).
+    /// Assembly at shared nodes (see `partition::Assembly`).
     xcount: i32,
     xu: CudaSlice<i32>,
     xoff: CudaSlice<i32>,
@@ -162,7 +162,7 @@ pub struct CudaDevice {
     ua: CudaSlice<f64>,
     ub: CudaSlice<f64>,
     w: [f64; 3],
-    /// The corner and grid-point sums hold inflows, not forces.
+    /// The corner and node sums hold inflows, not forces.
     fluid: bool,
     dynamic: Option<Dynamic>,
     mval: CudaSlice<f64>,
@@ -218,27 +218,27 @@ impl CudaDevice {
             .map_err(|e| anyhow::anyhow!("compiling GPU kernels: {e:?}"))?;
         let module = ctx.load_module(ptx)?;
         let k = Kernels {
-            zone_update: module.load_function("k_zone_update")?,
+            cell_update: module.load_function("k_cell_update")?,
             node_gather: module.load_function("k_node_gather")?,
             node_update: module.load_function("k_node_update")?,
             pack: module.load_function("k_pack")?,
             combine: module.load_function("k_combine")?,
             reduce_ratio: module.load_function("k_reduce_ratio")?,
-            zone_flow: module.load_function("k_zone_flow")?,
+            cell_flow: module.load_function("k_cell_flow")?,
             node_flow: module.load_function("k_node_flow")?,
-            zone_volume: module.load_function("k_zone_volume")?,
+            cell_volume: module.load_function("k_cell_volume")?,
             node_dynamic: module.load_function("k_node_dynamic")?,
             interface_pair: module.load_function("k_interface_pair")?,
             interface_node: module.load_function("k_interface_node")?,
             link_gather: module.load_function("k_link_gather")?,
             link_node: module.load_function("k_link_node")?,
             node_pick: module.load_function("k_node_pick")?,
-            zone_stress_norm: module.load_function("k_zone_stress_norm")?,
-            zone_heat: module.load_function("k_zone_heat")?,
+            cell_stress_norm: module.load_function("k_cell_stress_norm")?,
+            cell_heat: module.load_function("k_cell_heat")?,
             node_heat: module.load_function("k_node_heat")?,
         };
         let s = ctx.default_stream();
-        let (nz, nn) = (sub.zone_count(), sub.node_count());
+        let (nz, nn) = (sub.cell_count(), sub.node_count());
         let plan = sub.assembly();
         let nrecv = *plan.recv_off.last().unwrap();
         let blocks = nn.div_ceil(BLOCK as usize).max(1);
@@ -368,7 +368,7 @@ impl Device for CudaDevice {
             Some(Links {
                 nl: l.link_count() as i32,
                 count: l.nodes.len() as i32,
-                lzone: upload(st, &l.lzone)?,
+                lcell: upload(st, &l.lcell)?,
                 lw: upload(st, &l.lw)?,
                 lt: upload(st, &l.lt)?,
                 nodes: upload(st, &l.nodes)?,
@@ -451,7 +451,7 @@ impl Device for CudaDevice {
         let s = self.stream.clone();
         let mut out = zeros(&s, nz)?;
         let null = 0u64;
-        let mut b = s.launch_builder(&self.k.zone_stress_norm);
+        let mut b = s.launch_builder(&self.k.cell_stress_norm);
         b.arg(&self.nz).arg(&self.ztype).arg(&self.znodes).arg(&self.zsig);
         if self.water {
             b.arg(&self.pp);
@@ -472,7 +472,7 @@ impl Device for CudaDevice {
         let s = self.stream.clone();
         if self.nz > 0 {
             let null = 0u64;
-            let mut b = s.launch_builder(&self.k.zone_update);
+            let mut b = s.launch_builder(&self.k.cell_update);
             b.arg(&self.nz)
                 .arg(&self.ztype)
                 .arg(&self.znodes)
@@ -645,7 +645,7 @@ impl Device for CudaDevice {
         let s = self.stream.clone();
         let mut b = s.launch_builder(&self.k.link_gather);
         b.arg(&l.nl)
-            .arg(&l.lzone)
+            .arg(&l.lcell)
             .arg(&l.lw)
             .arg(&l.lt)
             .arg(&self.ztype)
@@ -750,7 +750,7 @@ impl Device for CudaDevice {
         self.fluid = true;
         let s = self.stream.clone();
         if self.nz > 0 {
-            let mut b = s.launch_builder(&self.k.zone_flow);
+            let mut b = s.launch_builder(&self.k.cell_flow);
             b.arg(&self.nz)
                 .arg(&self.ztype)
                 .arg(&self.znodes)
@@ -783,7 +783,7 @@ impl Device for CudaDevice {
         self.fluid = true;
         let s = self.stream.clone();
         if self.nz > 0 {
-            let mut b = s.launch_builder(&self.k.zone_volume);
+            let mut b = s.launch_builder(&self.k.cell_volume);
             b.arg(&self.nz)
                 .arg(&self.ztype)
                 .arg(&self.znodes)
@@ -865,7 +865,7 @@ impl Device for CudaDevice {
         self.fluid = true;
         let s = self.stream.clone();
         if self.nz > 0 {
-            let mut b = s.launch_builder(&self.k.zone_heat);
+            let mut b = s.launch_builder(&self.k.cell_heat);
             b.arg(&self.nz)
                 .arg(&self.ztype)
                 .arg(&self.znodes)

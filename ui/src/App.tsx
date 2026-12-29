@@ -13,10 +13,10 @@ type Tab = "model" | "build" | "editor" | "histories";
 const NEW_MODEL = `title = "New model"
 
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [10.0, 10.0, 10.0]
-zones = [10, 10, 10]
+cells = [10, 10, 10]
 
 [settings]
 gravity = [0.0, 0.0, -9.81]
@@ -32,11 +32,11 @@ poisson = 0.3
 name = "gravity"
 assign = [{ material = "soil" }]
 fix = [
-  { range = { z = [0.0, 0.0] }, dof = "xyz" },
-  { range = { x = [0.0, 0.0] }, dof = "x" },
-  { range = { x = [10.0, 10.0] }, dof = "x" },
-  { range = { y = [0.0, 0.0] }, dof = "y" },
-  { range = { y = [10.0, 10.0] }, dof = "y" },
+  { region = { z = [0.0, 0.0] }, dof = "xyz" },
+  { region = { x = [0.0, 0.0] }, dof = "x" },
+  { region = { x = [10.0, 10.0] }, dof = "x" },
+  { region = { y = [0.0, 0.0] }, dof = "y" },
+  { region = { y = [10.0, 10.0] }, dof = "y" },
 ]
 solve = { ratio = 1.0e-5 }
 `;
@@ -377,7 +377,7 @@ export default function App() {
           <>
             <div className="panel-title">Run: {run.title || runDir}</div>
             <div className="small muted">
-              {run.zones.toLocaleString()} zones · {run.gridpoints.toLocaleString()} grid points · {run.ranks} rank(s)
+              {run.cells.toLocaleString()} cells · {run.nodes.toLocaleString()} nodes · {run.ranks} rank(s)
             </div>
             <ul className="stages">
               {run.stages.map((s, i) => (
@@ -582,10 +582,10 @@ export default function App() {
         )}
         <label className="check">
           <input type="checkbox" checked={plot.edges} onChange={(e) => setPlot({ ...plot, edges: e.target.checked })} />
-          Zone edges
+          Cell edges
         </label>
         <label className="field">
-          Zone opacity
+          Cell opacity
           <input type="range" min={0.05} max={1} step={0.05} value={plot.opacity ?? 1} onChange={(e) => setPlot({ ...plot, opacity: +e.target.value })} />
         </label>
         <label className="field">
@@ -664,7 +664,7 @@ export default function App() {
                 </label>
                 <label className="check">
                   <input type="checkbox" checked={ov.front} onChange={(e) => setOv({ ...ov, front: e.target.checked })} />
-                  In front of the zones
+                  In front of the cells
                 </label>
               </>
             )}
@@ -689,13 +689,13 @@ export default function App() {
                 </select>
               </label>
             )}
-            <div className="small muted">Interfaces inside the model show through a cut or lower zone opacity.</div>
+            <div className="small muted">Interfaces inside the model show through a cut or lower cell opacity.</div>
           </>
         )}
 
         {run && run.groups.length > 1 && (
           <>
-            <div className="panel-title">Zone groups</div>
+            <div className="panel-title">Cell groups</div>
             {run.groups.map((g, i) => (
               <label key={g} className="check">
                 <input type="checkbox" checked={!hidden.includes(i)} onChange={(e) => setHidden(e.target.checked ? hidden.filter((h) => h !== i) : [...hidden, i])} />
@@ -706,7 +706,7 @@ export default function App() {
         )}
         {surface && (
           <div className="small muted stats">
-            showing {surface.cells.toLocaleString()} of {surface.totalCells.toLocaleString()} zones on the surface, {surface.faces.toLocaleString()} faces
+            showing {surface.cells.toLocaleString()} of {surface.totalCells.toLocaleString()} cells on the surface, {surface.faces.toLocaleString()} faces
           </div>
         )}
         </>
@@ -760,11 +760,11 @@ function ModelSummary({ meta }: { meta: PreviewMeta | null }) {
     <>
       <div className="panel-title">Model</div>
       <div className="small">
-        {meta.zones.toLocaleString()} zones · {meta.gridpoints.toLocaleString()} grid points
+        {meta.cells.toLocaleString()} cells · {meta.nodes.toLocaleString()} nodes
       </div>
-      {list("Zone groups", meta.groups)}
+      {list("Cell groups", meta.groups)}
       {list("Materials", meta.materials)}
-      {meta.sets.length > 0 && list("Grid-point sets", meta.sets)}
+      {meta.sets.length > 0 && list("Node sets", meta.sets)}
       <div className="panel-title">Stages</div>
       <ol className="plain">
         {meta.stages.map((s, i) => (
@@ -784,7 +784,7 @@ function PickInfo({ surface, pick, run, onClose }: { surface: Surface; pick: Pic
     const d = surface.data.get(`cell:${name}`);
     return d ? Array.from(d.slice(c * comps, (c + 1) * comps)) : null;
   };
-  const id = get("zone_id", 1)?.[0];
+  const id = get("cell_id", 1)?.[0];
   const group = get("group", 1)?.[0] ?? 0;
   const mat = get("material", 1)?.[0] ?? 0;
   const st = get("state", 1)?.[0] ?? 0;
@@ -793,7 +793,7 @@ function PickInfo({ surface, pick, run, onClose }: { surface: Surface; pick: Pic
   return (
     <div className="pick">
       <div className="panel-title">
-        Zone {id} <button className="link" onClick={onClose}>close</button>
+        Cell {id} <button className="link" onClick={onClose}>close</button>
       </div>
       <table>
         <tbody>

@@ -2,7 +2,7 @@
 //! by a .pvtu file on parallel runs) and a JSON index of the run.
 
 use crate::device::{self, MAX_TETS, State};
-use crate::mesh::ZoneType;
+use crate::mesh::CellType;
 use crate::solver::{Simulation, StageResult};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -14,10 +14,10 @@ use std::path::Path;
 pub struct RunIndex {
     pub title: String,
     pub ranks: usize,
-    pub zones: u64,
-    pub gridpoints: u64,
+    pub cells: u64,
+    pub nodes: u64,
     pub groups: Vec<String>,
-    /// Material names by index (0 = null).
+    /// Material names by index (0 = none).
     pub materials: Vec<String>,
     /// Structure names by index (the `structure` array of structure files).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -43,7 +43,7 @@ pub struct StageEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub safety: Option<crate::solver::Safety>,
     /// Stages with fluid flow: its steps, time and the water through the
-    /// held grid points.
+    /// held nodes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flow: Option<crate::solver::Flow>,
     /// Stages with heat conduction: its steps and time.
@@ -72,20 +72,20 @@ pub struct StageEntry {
     pub large_strain: bool,
 }
 
-/// Total stress of a zone: the effective stress less the zone's pore
+/// Total stress of a cell: the effective stress less the cell's pore
 /// pressure.
-pub fn zone_stress(sim: &Simulation, state: &State, lz: usize) -> [f64; 6] {
-    let mut s = zone_effective_stress(sim, state, lz);
-    let p = crate::solver::zone_water_pressure(&sim.part, &state.pp, &state.sat, lz);
+pub fn cell_stress(sim: &Simulation, state: &State, lz: usize) -> [f64; 6] {
+    let mut s = cell_effective_stress(sim, state, lz);
+    let p = crate::solver::cell_water_pressure(&sim.part, &state.pp, &state.sat, lz);
     for v in &mut s[..3] {
         *v -= p;
     }
     s
 }
 
-/// Volume-weighted effective stress of a zone from the tetrahedron
+/// Volume-weighted effective stress of a cell from the tetrahedron
 /// stresses.
-pub fn zone_effective_stress(sim: &Simulation, state: &State, lz: usize) -> [f64; 6] {
+pub fn cell_effective_stress(sim: &Simulation, state: &State, lz: usize) -> [f64; 6] {
     let sub = &sim.part;
     let t = sub.ztype[lz];
     let (nov, nt) = unsafe {
@@ -151,7 +151,7 @@ fn i64_bytes(v: &[i64]) -> Vec<u8> {
 const POINT_ARRAYS: [(&str, &str, usize); 3] = [
     ("Float64", "displacement", 3),
     ("Float64", "velocity", 3),
-    ("Int64", "gridpoint_id", 1),
+    ("Int64", "node_id", 1),
 ];
 const CELL_ARRAYS: [(&str, &str, usize); 8] = [
     ("Float64", "stress", 6),
@@ -161,7 +161,7 @@ const CELL_ARRAYS: [(&str, &str, usize); 8] = [
     ("Int32", "group", 1),
     ("Int32", "material", 1),
     ("Int32", "state", 1),
-    ("Int64", "zone_id", 1),
+    ("Int64", "cell_id", 1),
 ];
 /// Arrays written for models with pore water.
 const WATER_POINT_ARRAYS: [(&str, &str, usize); 2] =
@@ -170,7 +170,7 @@ const WATER_CELL_ARRAYS: [(&str, &str, usize); 1] = [("Float64", "effective_stre
 /// Point arrays written for models with heat.
 const THERMAL_ARRAYS: [(&str, &str, usize); 1] = [("Float64", "temperature", 1)];
 /// Point arrays written for models with interfaces (at the copies of the
-/// grid points on them; 0 elsewhere).
+/// nodes on them; 0 elsewhere).
 const INTERFACE_ARRAYS: [(&str, &str, usize); 4] = [
     ("Float64", "interface_normal_stress", 1),
     ("Float64", "interface_shear_stress", 1),
@@ -182,16 +182,16 @@ const CAM_CLAY_ARRAYS: [(&str, &str, usize); 2] = [
     ("Float64", "preconsolidation_pressure", 1),
     ("Float64", "specific_volume", 1),
 ];
-/// Cell arrays written for models with double-yield materials.
+/// Cell arrays written for models with mohr-coulomb-cap materials.
 const CAP_ARRAYS: [(&str, &str, usize); 2] = [
     ("Float64", "cap_pressure", 1),
     ("Float64", "plastic_volumetric_strain", 1),
 ];
-/// Cell arrays written for models with Finn materials.
-const FINN_ARRAYS: [(&str, &str, usize); 1] = [("Float64", "cyclic_compaction", 1)];
+/// Cell arrays written for models with Byrne materials.
+const BYRNE_ARRAYS: [(&str, &str, usize); 1] = [("Float64", "cyclic_compaction", 1)];
 
 /// Normal and shear stress, slip and state of the interfaces at the copies
-/// of their grid points (0 at other grid points).
+/// of their nodes (0 at other nodes).
 fn interface_values(sim: &Simulation, state: &State) -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<i32>) {
     let sub = &sim.part;
     let nn = sub.node_count();
@@ -212,10 +212,10 @@ fn interface_values(sim: &Simulation, state: &State) -> (Vec<f64>, Vec<f64>, Vec
 }
 
 /// Write the faces of the interfaces (each once: on the rank of its first
-/// zone, by that zone's corners; with large sliding the faces of both
-/// sides, on the rank of their zone), with the interface's index, the side
+/// cell, by that cell's corners; with large sliding the faces of both
+/// sides, on the rank of their cell), with the interface's index, the side
 /// (1, 2 with large sliding; 0 otherwise) and the stresses, slip, state and
-/// displacement of their grid points.
+/// displacement of their nodes.
 fn write_interfaces(sim: &Simulation, state: &State, path: &Path) -> Result<()> {
     let sub = &sim.part;
     let (sn, ss, slip, ist) = interface_values(sim, state);
@@ -224,10 +224,10 @@ fn write_interfaces(sim: &Simulation, state: &State, path: &Path) -> Result<()> 
     let (mut conn, mut offs, mut types, mut which, mut side) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let large = |i: u32| sim.model.interface.get(i as usize).is_some_and(|s| s.large());
     for f in &sub.iface {
-        if f.zones[0] < 0 || large(f.iface) {
+        if f.cells[0] < 0 || large(f.iface) {
             continue;
         }
-        let nodes = sub.zone_nodes(f.zones[0] as usize);
+        let nodes = sub.cell_nodes(f.cells[0] as usize);
         for &c in &f.corners {
             let n = nodes[c as usize] as usize;
             if index[n] < 0 {
@@ -242,7 +242,7 @@ fn write_interfaces(sim: &Simulation, state: &State, path: &Path) -> Result<()> 
         side.push(0);
     }
     for f in &sim.contacts.faces {
-        if sub.zone_gid.binary_search(&f.zone_gid).is_err() {
+        if sub.cell_gid.binary_search(&f.cell_gid).is_err() {
             continue;
         }
         for &c in &f.corners {
@@ -319,15 +319,15 @@ fn has_model(sim: &Simulation, model: &str) -> bool {
     sim.model.material.iter().any(|m| m.model == model)
 }
 
-/// The model name of local zone `l`'s material.
-fn zone_model<'a>(sim: &'a Simulation, l: usize) -> &'a str {
+/// The model name of local cell `l`'s material.
+fn cell_model<'a>(sim: &'a Simulation, l: usize) -> &'a str {
     let m = sim.zmat[l];
-    if m > 0 { &sim.model.material[m as usize - 1].model } else { "null" }
+    if m > 0 { &sim.model.material[m as usize - 1].model } else { "none" }
 }
 
 fn write_piece(sim: &Simulation, state: &State, path: &Path) -> Result<()> {
     let sub = &sim.part;
-    let cells: Vec<usize> = (0..sub.zone_count())
+    let cells: Vec<usize> = (0..sub.cell_count())
         .filter(|&l| sim.zmat[l] != 0)
         .collect();
     let mut conn: Vec<i64> = Vec::new();
@@ -341,10 +341,10 @@ fn write_piece(sim: &Simulation, state: &State, path: &Path) -> Result<()> {
     let mut eff = Vec::new();
     let (mut group, mut mat, mut st, mut zid) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for &l in &cells {
-        let zt = sub.zone_type(l);
-        let local = sub.zone_nodes(l);
+        let zt = sub.cell_type(l);
+        let local = sub.cell_nodes(l);
         match zt {
-            ZoneType::Wedge => {
+            CellType::Wedge => {
                 for c in [0, 2, 1, 3, 5, 4] {
                     conn.push(local[c] as i64);
                 }
@@ -353,19 +353,19 @@ fn write_piece(sim: &Simulation, state: &State, path: &Path) -> Result<()> {
         }
         offs.push(conn.len() as i64);
         types.push(zt.vtk_code());
-        let s = zone_stress(sim, state, l);
+        let s = cell_stress(sim, state, l);
         stress.extend_from_slice(&s);
         if water {
-            eff.extend_from_slice(&zone_effective_stress(sim, state, l));
+            eff.extend_from_slice(&cell_effective_stress(sim, state, l));
         }
         princ.extend_from_slice(&device::principal(&s));
         eps.push(state.zvar[l * device::ZV_STRIDE]);
         ept.push(state.zvar[l * device::ZV_STRIDE + 1]);
-        // (Each pair of arrays shows the values of its own model's zones.)
-        let (cc, dy, fi) = match zone_model(sim, l) {
+        // (Each pair of arrays shows the values of its own model's cells.)
+        let (cc, dy, fi) = match cell_model(sim, l) {
             "cam-clay" => (1.0, 0.0, 0.0),
-            "double-yield" => (0.0, 1.0, 0.0),
-            "finn" => (0.0, 0.0, 1.0),
+            "mohr-coulomb-cap" => (0.0, 1.0, 0.0),
+            "byrne" => (0.0, 0.0, 1.0),
             _ => (0.0, 0.0, 0.0),
         };
         pc.push(cc * state.zvar[l * device::ZV_STRIDE + 2]);
@@ -373,10 +373,10 @@ fn write_piece(sim: &Simulation, state: &State, path: &Path) -> Result<()> {
         cap.push(dy * state.zvar[l * device::ZV_STRIDE + 2]);
         evp.push(dy * state.zvar[l * device::ZV_STRIDE + 3]);
         evd.push(fi * state.zvar[l * device::ZV_STRIDE + 2]);
-        group.push(sub.zone_group[l] as i32);
+        group.push(sub.cell_group[l] as i32);
         mat.push(sim.zmat[l]);
         st.push(state.zstate[l]);
-        zid.push(sub.zone_gid[l] as i64 + 1);
+        zid.push(sub.cell_gid[l] as i64 + 1);
     }
     let ids: Vec<i64> = sub.node_gid.iter().map(|&g| g as i64 + 1).collect();
     let mut a = Appended {
@@ -390,7 +390,7 @@ fn write_piece(sim: &Simulation, state: &State, path: &Path) -> Result<()> {
     ));
     a.array("Float64", "displacement", 3, &f64_bytes(&state.disp));
     a.array("Float64", "velocity", 3, &f64_bytes(&state.vel));
-    a.array("Int64", "gridpoint_id", 1, &i64_bytes(&ids));
+    a.array("Int64", "node_id", 1, &i64_bytes(&ids));
     if water {
         a.array("Float64", "pore_pressure", 1, &f64_bytes(&state.pp));
         a.array("Float64", "saturation", 1, &f64_bytes(&state.sat));
@@ -418,17 +418,17 @@ fn write_piece(sim: &Simulation, state: &State, path: &Path) -> Result<()> {
         a.array("Float64", "preconsolidation_pressure", 1, &f64_bytes(&pc));
         a.array("Float64", "specific_volume", 1, &f64_bytes(&sv));
     }
-    if has_model(sim, "double-yield") {
+    if has_model(sim, "mohr-coulomb-cap") {
         a.array("Float64", "cap_pressure", 1, &f64_bytes(&cap));
         a.array("Float64", "plastic_volumetric_strain", 1, &f64_bytes(&evp));
     }
-    if has_model(sim, "finn") {
+    if has_model(sim, "byrne") {
         a.array("Float64", "cyclic_compaction", 1, &f64_bytes(&evd));
     }
     a.array("Int32", "group", 1, &i32_bytes(&group));
     a.array("Int32", "material", 1, &i32_bytes(&mat));
     a.array("Int32", "state", 1, &i32_bytes(&st));
-    a.array("Int64", "zone_id", 1, &i64_bytes(&zid));
+    a.array("Int64", "cell_id", 1, &i64_bytes(&zid));
     a.xml.push_str("      </CellData>\n      <Points>\n");
     a.array("Float64", "", 3, &f64_bytes(&sub.pos));
     a.xml.push_str("      </Points>\n      <Cells>\n");
@@ -459,7 +459,7 @@ fn write_pvtu(
     thermal: bool,
     cam_clay: bool,
     cap: bool,
-    finn: bool,
+    byrne: bool,
     interfaces: bool,
 ) -> Result<()> {
     let mut s = String::from(
@@ -477,7 +477,7 @@ fn write_pvtu(
     let wc: &[_] = if water { &WATER_CELL_ARRAYS } else { &[] };
     let cc: &[_] = if cam_clay { &CAM_CLAY_ARRAYS } else { &[] };
     let dy: &[_] = if cap { &CAP_ARRAYS } else { &[] };
-    let fi: &[_] = if finn { &FINN_ARRAYS } else { &[] };
+    let fi: &[_] = if byrne { &BYRNE_ARRAYS } else { &[] };
     // In the order of the pieces.
     let (c, a) = (&CELL_ARRAYS[..4], &CELL_ARRAYS[4..]);
     for &(ty, name, n) in c[..1].iter().chain(wc).chain(&c[1..]).chain(cc).chain(dy).chain(fi).chain(a) {
@@ -608,28 +608,28 @@ fn write_structures(sim: &Simulation, state: &State, path: &Path) -> Result<()> 
     Ok(())
 }
 
-/// Write the model before solving (see `Simulation::preview`), all zones
-/// including null ones: groups, materials (0 = null) and stresses of the
-/// zones, fixities (bits 1 x, 2 y, 4 z) and face pressures at the grid
-/// points, pore pressures and temperatures if the model has them, and the
-/// zones and grid points of a range (`selected`, 1 = in the range).
+/// Write the model before solving (see `Simulation::preview`), all cells
+/// including empty ones: groups, materials (0 = none) and stresses of the
+/// cells, fixities (bits 1 x, 2 y, 4 z) and face pressures at the
+/// nodes, pore pressures and temperatures if the model has them, and the
+/// cells and nodes of a region (`selected`, 1 = in the region).
 pub fn write_preview(sim: &Simulation, state: &State, selected: Option<&(Vec<bool>, Vec<bool>)>, path: &Path) -> Result<()> {
     let sub = &sim.part;
-    let nz = sub.zone_count();
+    let nz = sub.cell_count();
     let (mut conn, mut offs, mut types) = (Vec::new(), Vec::new(), Vec::new());
     let (mut group, mut stress, mut zid) = (Vec::new(), Vec::new(), Vec::new());
     for l in 0..nz {
-        let zt = sub.zone_type(l);
-        let local = sub.zone_nodes(l);
+        let zt = sub.cell_type(l);
+        let local = sub.cell_nodes(l);
         match zt {
-            ZoneType::Wedge => conn.extend([0, 2, 1, 3, 5, 4].map(|c| local[c] as i64)),
+            CellType::Wedge => conn.extend([0, 2, 1, 3, 5, 4].map(|c| local[c] as i64)),
             _ => conn.extend(local.iter().map(|&n| n as i64)),
         }
         offs.push(conn.len() as i64);
         types.push(zt.vtk_code());
-        group.push(sub.zone_group[l] as i32);
-        stress.extend_from_slice(&zone_stress(sim, state, l));
-        zid.push(sub.zone_gid[l] as i64 + 1);
+        group.push(sub.cell_group[l] as i32);
+        stress.extend_from_slice(&cell_stress(sim, state, l));
+        zid.push(sub.cell_gid[l] as i64 + 1);
     }
     let ids: Vec<i64> = sub.node_gid.iter().map(|&g| g as i64 + 1).collect();
     let flag = |m: &[bool]| -> Vec<i32> { m.iter().map(|&b| b as i32).collect() };
@@ -641,7 +641,7 @@ pub fn write_preview(sim: &Simulation, state: &State, selected: Option<&(Vec<boo
         "    <Piece NumberOfPoints=\"{}\" NumberOfCells=\"{nz}\">\n      <PointData>\n",
         sub.node_count()
     ));
-    a.array("Int64", "gridpoint_id", 1, &i64_bytes(&ids));
+    a.array("Int64", "node_id", 1, &i64_bytes(&ids));
     a.array("Int32", "fixity", 1, &i32_bytes(sim.fixities()));
     a.array("Float64", "pressure", 1, &f64_bytes(&sim.point_pressures()));
     if sim.model.has_water() {
@@ -656,10 +656,10 @@ pub fn write_preview(sim: &Simulation, state: &State, selected: Option<&(Vec<boo
     a.xml.push_str("      </PointData>\n      <CellData Tensors=\"stress\">\n");
     a.array("Float64", "stress", 6, &f64_bytes(&stress));
     a.array("Int32", "group", 1, &i32_bytes(&group));
-    a.array("Int32", "material", 1, &i32_bytes(sim.zone_materials()));
-    a.array("Int64", "zone_id", 1, &i64_bytes(&zid));
-    if let Some((zones, _)) = selected {
-        a.array("Int32", "selected", 1, &i32_bytes(&flag(zones)));
+    a.array("Int32", "material", 1, &i32_bytes(sim.cell_materials()));
+    a.array("Int64", "cell_id", 1, &i64_bytes(&zid));
+    if let Some((cells, _)) = selected {
+        a.array("Int32", "selected", 1, &i32_bytes(&flag(cells)));
     }
     a.xml.push_str("      </CellData>\n      <Points>\n");
     a.array("Float64", "", 3, &f64_bytes(&sub.pos));
@@ -711,7 +711,7 @@ pub fn write_stage(
             // .pvtu piece paths are relative to the .pvtu file.
             let interfaces = !sim.model.interface.is_empty();
             let thermal = sim.model.has_thermal();
-            let (cc, dy, fi) = (has_model(sim, "cam-clay"), has_model(sim, "double-yield"), has_model(sim, "finn"));
+            let (cc, dy, fi) = (has_model(sim, "cam-clay"), has_model(sim, "mohr-coulomb-cap"), has_model(sim, "byrne"));
             write_pvtu(&out.join(&f), &pieces, sim.model.has_water(), thermal, cc, dy, fi, interfaces)?;
         }
         (f, pieces)
@@ -748,14 +748,14 @@ pub fn write_stage(
         let mut idx: RunIndex = std::fs::read(&path)
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
-            .filter(|i: &RunIndex| i.title == sim.model.title && i.zones == sim.part.global_zones)
+            .filter(|i: &RunIndex| i.title == sim.model.title && i.cells == sim.part.global_cells)
             .unwrap_or_default();
         idx.title = sim.model.title.clone();
         idx.ranks = size;
-        idx.zones = sim.part.global_zones;
-        idx.gridpoints = sim.part.global_nodes;
+        idx.cells = sim.part.global_cells;
+        idx.nodes = sim.part.global_nodes;
         idx.groups = sim.part.group_names.clone();
-        idx.materials = std::iter::once("null".to_string())
+        idx.materials = std::iter::once("none".to_string())
             .chain(sim.model.material.iter().map(|m| m.name.clone()))
             .collect();
         idx.structures = sim.model.structure.iter().map(|s| s.name.clone()).collect();

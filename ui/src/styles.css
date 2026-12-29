@@ -652,8 +652,8 @@ input[type="range"] {
 .finput input:not([type="checkbox"]),
 .finput select,
 .finput textarea,
-.range-ed input:not([type="checkbox"]),
-.range-ed select {
+.region-ed input:not([type="checkbox"]),
+.region-ed select {
   width: 100%;
   min-width: 0;
 }
@@ -736,7 +736,7 @@ fieldset.obj legend {
   font-size: 12px;
 }
 
-.range-ed {
+.region-ed {
   margin: 4px 0;
   padding: 4px 6px;
   border-left: 2px solid #33424f;
@@ -744,13 +744,13 @@ fieldset.obj legend {
   border-radius: 0 4px 4px 0;
 }
 
-.range-head {
+.region-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
 }
 
-.range-ed .axis {
+.region-ed .axis {
   display: grid;
   grid-template-columns: 60px 1fr;
   align-items: center;
@@ -760,7 +760,7 @@ fieldset.obj legend {
   color: var(--muted);
 }
 
-.range-ed .axis label {
+.region-ed .axis label {
   display: flex;
   align-items: center;
   gap: 3px;

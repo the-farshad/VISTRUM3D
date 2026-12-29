@@ -1,7 +1,7 @@
 # Mohr-Coulomb slope under gravity, on a Gmsh hexahedral mesh, and its
 # factor of safety by strength reduction.
-# Physical volumes of the mesh become zone groups ("soil"); physical
-# surfaces become grid-point sets used for the boundary conditions.
+# Physical volumes of the mesh become cell groups ("soil"); physical
+# surfaces become node sets used for the boundary conditions.
 title = "Slope under gravity"
 
 [mesh]
@@ -35,19 +35,19 @@ points = [[15.0, 0.0, 20.0], [25.0, 0.0, 10.0]]
 
 [[stage]]
 name = "elastic"
-assign = [{ material = "soil-elastic", range = { group = "soil" } }]
+assign = [{ material = "soil-elastic", region = { group = "soil" } }]
 fix = [
-  { range = { set = "base" }, dof = "xyz" },
-  { range = { set = "left" }, dof = "x" },
-  { range = { set = "right" }, dof = "x" },
-  { range = { set = "front" }, dof = "y" },
-  { range = { set = "back" }, dof = "y" },
+  { region = { set = "base" }, dof = "xyz" },
+  { region = { set = "left" }, dof = "x" },
+  { region = { set = "right" }, dof = "x" },
+  { region = { set = "front" }, dof = "y" },
+  { region = { set = "back" }, dof = "y" },
 ]
 solve = { ratio = 1.0e-5 }
 
 [[stage]]
 name = "plastic"
-assign = [{ material = "soil", range = { group = "soil" } }]
+assign = [{ material = "soil", region = { group = "soil" } }]
 reset_displacement = true
 solve = { ratio = 1.0e-5, max_steps = 100000 }
 

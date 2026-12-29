@@ -69,17 +69,17 @@ impl ScriptSpec {
 #[derive(Deserialize, Debug, Clone)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum MeshSpec {
-    /// Box of hexahedral zones.
-    Brick {
+    /// Box of hexahedral cells.
+    Box {
         origin: [f64; 3],
         size: [f64; 3],
-        zones: [usize; 3],
+        cells: [usize; 3],
     },
     /// Gmsh ASCII mesh file (MSH 2.2 or 4.1).
     Gmsh { file: PathBuf },
     /// A mesh split beforehand with `vistrum partition` (one file per rank).
     Parts { dir: PathBuf },
-    /// A cross-section in the x-z plane of quadrilateral blocks of zones
+    /// A cross-section in the x-z plane of quadrilateral blocks of cells
     /// between `points` ([x, z]), with the sides in `arcs` circular,
     /// extruded along y.
     Extrusion {
@@ -92,14 +92,14 @@ pub enum MeshSpec {
 }
 
 /// A block of an extrusion: its four corners (indices of points, in order
-/// around it), the zones along its first side (corners 0 to 1, and 3 to 2)
+/// around it), the cells along its first side (corners 0 to 1, and 3 to 2)
 /// and second side (1 to 2, and 0 to 3), the size ratio of consecutive
-/// zones along them (default 1), and the zone group of its zones.
+/// cells along them (default 1), and the cell group of its cells.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct SketchBlock {
     pub corners: [usize; 4],
-    pub zones: [usize; 2],
+    pub cells: [usize; 2],
     #[serde(default = "default_ratio2")]
     pub ratio: [f64; 2],
     pub group: Option<String>,
@@ -118,13 +118,13 @@ pub struct SketchArc {
     pub center: [f64; 2],
 }
 
-/// The extrusion along y: from y[0] to y[1] in `zones`, whose sizes grow by
+/// The extrusion along y: from y[0] to y[1] in `cells`, whose sizes grow by
 /// `ratio` (default 1).
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Extrude {
     pub y: [f64; 2],
-    pub zones: usize,
+    pub cells: usize,
     #[serde(default = "default_ratio")]
     pub ratio: f64,
 }
@@ -241,8 +241,8 @@ impl Default for Settings {
 pub struct MaterialSpec {
     pub name: String,
     /// "elastic", "mohr-coulomb", "strain-softening", "hoek-brown",
-    /// "ubiquitous-joint", "cam-clay", "drucker-prager", "double-yield",
-    /// "burgers", "burgers-mohr", "power", "power-mohr", "finn" or "null".
+    /// "weak-plane", "cam-clay", "drucker-prager", "mohr-coulomb-cap",
+    /// "burgers", "burgers-mohr", "power", "power-mohr", "byrne" or "none".
     pub model: String,
     #[serde(default)]
     pub density: f64,
@@ -287,7 +287,7 @@ pub struct MaterialSpec {
     /// Disturbance factor D (default 0).
     #[serde(default)]
     pub disturbance: f64,
-    /// Ubiquitous joints: dip of the weak plane and its dip direction
+    /// Weak plane: dip of the weak plane and its dip direction
     /// (degrees, clockwise from the y axis seen from above).
     pub joint_dip: Option<f64>,
     pub joint_dip_direction: Option<f64>,
@@ -327,7 +327,7 @@ pub struct MaterialSpec {
     pub kphi: Option<f64>,
     pub qpsi: Option<f64>,
     pub fit: Option<String>,
-    /// Double yield: cap pressure (mean pressure, compression positive)
+    /// Mohr-Coulomb cap: cap pressure (mean pressure, compression positive)
     /// against plastic volumetric strain (compaction positive), as points
     /// [strain, pressure] like the strain-softening tables.
     #[serde(default)]
@@ -344,14 +344,14 @@ pub struct MaterialSpec {
     /// Mises stress in Pa).
     pub creep_constant: Option<f64>,
     pub creep_exponent: Option<f64>,
-    /// Finn: Byrne's (1991) constants of compaction under cyclic shear, C1
+    /// Byrne (1991): constants of compaction under cyclic shear, C1
     /// g exp(-C2 evd / g) per cycle of shear strain amplitude g at
     /// accumulated compaction evd; give c1 (and c2, default 0.4 / c1), or
     /// instead the relative density (percent) for C1 = 7600 Dr^-2.5.
     pub c1: Option<f64>,
     pub c2: Option<f64>,
     pub relative_density: Option<f64>,
-    /// Porosity (models with pore water; default 0.5): the weight of a zone
+    /// Porosity (models with pore water; default 0.5): the weight of a cell
     /// is that of `density` plus porosity x saturation x water density.
     pub porosity: Option<f64>,
     /// Hydraulic conductivity (m/s), or instead the mobility coefficient k
@@ -360,11 +360,11 @@ pub struct MaterialSpec {
     pub hydraulic_conductivity: Option<f64>,
     pub mobility: Option<f64>,
     /// Unsaturated flow: van Genuchten water retention curve; without it
-    /// an unsaturated grid point has zero pore pressure.
+    /// an unsaturated node has zero pore pressure.
     pub retention: Option<Retention>,
     /// Heat conduction: thermal conductivity (W/(m K)) and specific heat
     /// (J/(kg K)), and the linear thermal expansion coefficient (1/K) that
-    /// strains the zones as their temperature changes.
+    /// strains the cells as their temperature changes.
     #[serde(default)]
     pub conductivity: f64,
     #[serde(default)]
@@ -387,16 +387,16 @@ pub struct Retention {
     pub residual: f64,
 }
 
-/// Selection of zones or grid points. All given conditions must hold.
+/// Selection of cells or nodes. All given conditions must hold.
 #[derive(Deserialize, Debug, Clone, Default)]
 #[serde(deny_unknown_fields)]
-pub struct Range {
+pub struct Region {
     pub x: Option<[f64; 2]>,
     pub y: Option<[f64; 2]>,
     pub z: Option<[f64; 2]>,
-    /// Zone group (for grid points: points of zones in the group).
+    /// Cell group (for nodes: points of cells in the group).
     pub group: Option<String>,
-    /// Named grid-point set from the mesh file (grid points and faces only).
+    /// Named node set from the mesh file (nodes and faces only).
     pub set: Option<String>,
     pub cylinder: Option<Cylinder>,
     pub sphere: Option<Sphere>,
@@ -422,7 +422,7 @@ pub struct Sphere {
 pub struct GroupSpec {
     pub name: String,
     #[serde(default)]
-    pub range: Range,
+    pub region: Region,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -431,10 +431,10 @@ pub struct HistorySpec {
     /// Steps between records.
     #[serde(default = "default_check")]
     pub interval: usize,
-    /// Grid points (nearest to each location) whose displacement is recorded.
+    /// Nodes (nearest to each location) whose displacement is recorded.
     #[serde(default)]
     pub points: Vec<[f64; 3]>,
-    /// Grid-point sets whose total force is recorded (the force the material
+    /// Node sets whose total force is recorded (the force the material
     /// exerts on them; equal and opposite to the load applied through them).
     #[serde(default)]
     pub forces: Vec<ForceHistory>,
@@ -449,7 +449,7 @@ pub struct HistorySpec {
 pub struct ForceHistory {
     pub name: String,
     #[serde(default)]
-    pub range: Range,
+    pub region: Region,
 }
 
 #[derive(Deserialize, Debug, Clone, Default)]
@@ -466,7 +466,7 @@ pub struct StageSpec {
     pub pressure: Vec<Pressure>,
     #[serde(default)]
     pub reset_displacement: bool,
-    /// Zone stresses set directly (in order), for example in-situ stresses.
+    /// Cell stresses set directly (in order), for example in-situ stresses.
     #[serde(default)]
     pub initial_stress: Vec<InitialStress>,
     #[serde(default)]
@@ -475,24 +475,24 @@ pub struct StageSpec {
     #[serde(default)]
     pub factor_of_safety: Option<SafetySpec>,
     /// Hydrostatic pore pressures below a water table, which sets the pore
-    /// pressure and saturation of every grid point.
+    /// pressure and saturation of every node.
     #[serde(default)]
     pub water_table: Option<WaterTable>,
-    /// Pore pressures of grid points set directly (in order, after
-    /// `water_table`); the grid points become saturated.
+    /// Pore pressures of nodes set directly (in order, after
+    /// `water_table`); the nodes become saturated.
     #[serde(default)]
     pub pore_pressure: Vec<PorePressure>,
-    /// Seepage faces: grid points where water can leave but the pore
+    /// Seepage faces: nodes where water can leave but the pore
     /// pressure cannot rise above 0.
     #[serde(default)]
     pub seepage: Vec<Seepage>,
-    /// Wells: water injected (positive) or pumped (negative) at the grid
-    /// points in the range, in total `rate` (volume per unit time) shared
+    /// Wells: water injected (positive) or pumped (negative) at the
+    /// nodes in the region, in total `rate` (volume per unit time) shared
     /// equally among them (it stays until changed; 0 removes it).
     #[serde(default)]
     pub well: Vec<Well>,
-    /// Recharge: water entering through boundary faces whose grid points
-    /// are all in the range, `value` per unit area and time (it stays until
+    /// Recharge: water entering through boundary faces whose nodes
+    /// are all in the region, `value` per unit area and time (it stays until
     /// changed; 0 removes it).
     #[serde(default)]
     pub recharge: Vec<Recharge>,
@@ -512,13 +512,13 @@ pub struct StageSpec {
     /// Creep for a time, instead of `solve`.
     #[serde(default)]
     pub creep: Option<CreepSpec>,
-    /// Quiet (viscous) boundaries: absorbing dashpots on boundary faces
-    /// whose grid points are all in the range, optionally with an input
+    /// Absorbing (viscous) boundaries: dashpots on boundary faces
+    /// whose nodes are all in the region, optionally with an input
     /// velocity applied through them as a stress.
     #[serde(default)]
-    pub quiet: Vec<Quiet>,
-    /// Free-field boundaries: the sides (boundary faces whose grid points
-    /// are all in a range) follow a one-dimensional free-field column
+    pub absorbing: Vec<Absorbing>,
+    /// Free-field boundaries: the sides (boundary faces whose nodes
+    /// are all in a region) follow a one-dimensional free-field column
     /// through dashpots, in dynamic stages.
     #[serde(default)]
     pub free_field: Vec<FreeField>,
@@ -538,22 +538,22 @@ pub struct StageSpec {
     /// Large strain from this stage on (true) or small strain again
     /// (false); unset keeps the mode of the stage before (small strain at
     /// first). In large strain the grid's coordinates follow its
-    /// displacements and the stresses turn with the zones.
+    /// displacements and the stresses turn with the cells.
     #[serde(default)]
     pub large_strain: Option<bool>,
-    /// Grid-point temperatures set directly (in order); the zones take them
+    /// Node temperatures set directly (in order); the cells take them
     /// without thermal strain.
     #[serde(default)]
     pub temperature: Vec<Temperature>,
-    /// Heat flux into the material through boundary faces whose grid points
-    /// are all in the range (it stays until changed; 0 removes it).
+    /// Heat flux into the material through boundary faces whose nodes
+    /// are all in the region (it stays until changed; 0 removes it).
     #[serde(default)]
     pub heat_flux: Vec<HeatFlux>,
     /// Convection through boundary faces: flux h (T_ambient - T) (it stays
     /// until changed; coefficient 0 removes it).
     #[serde(default)]
     pub convection: Vec<Convection>,
-    /// Heat sources in zones: power per unit volume (it stays until
+    /// Heat sources in cells: power per unit volume (it stays until
     /// changed).
     #[serde(default)]
     pub heat_source: Vec<HeatSource>,
@@ -562,12 +562,12 @@ pub struct StageSpec {
     pub thermal: Option<ThermalSpec>,
 }
 
-/// Temperatures of grid points in a range.
+/// Temperatures of nodes in a region.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Temperature {
     #[serde(default)]
-    pub range: Range,
+    pub region: Region,
     /// Elevation (z) at which the given value holds.
     #[serde(default)]
     pub elevation: f64,
@@ -581,7 +581,7 @@ pub struct Temperature {
 #[serde(deny_unknown_fields)]
 pub struct HeatFlux {
     #[serde(default)]
-    pub range: Range,
+    pub region: Region,
     /// Power per unit area (W/m2), positive into the material.
     pub value: f64,
 }
@@ -590,7 +590,7 @@ pub struct HeatFlux {
 #[serde(deny_unknown_fields)]
 pub struct Convection {
     #[serde(default)]
-    pub range: Range,
+    pub region: Region,
     /// Heat transfer coefficient (W/(m2 K)).
     pub coefficient: f64,
     /// Ambient temperature.
@@ -601,7 +601,7 @@ pub struct Convection {
 #[serde(deny_unknown_fields)]
 pub struct Well {
     #[serde(default)]
-    pub range: Range,
+    pub region: Region,
     pub rate: f64,
 }
 
@@ -609,7 +609,7 @@ pub struct Well {
 #[serde(deny_unknown_fields)]
 pub struct Recharge {
     #[serde(default)]
-    pub range: Range,
+    pub region: Region,
     pub value: f64,
 }
 
@@ -617,7 +617,7 @@ pub struct Recharge {
 #[serde(deny_unknown_fields)]
 pub struct HeatSource {
     #[serde(default)]
-    pub range: Range,
+    pub region: Region,
     /// Power per unit volume (W/m3).
     pub power: f64,
 }
@@ -629,7 +629,7 @@ pub struct HeatSource {
 pub struct ThermalSpec {
     pub time: Option<f64>,
     /// Steady state when the heat ratio (net over gross heat flow at the
-    /// grid points) falls to this value.
+    /// nodes) falls to this value.
     #[serde(default = "default_flow_ratio")]
     pub ratio: f64,
     /// Step limit for the steady state.
@@ -637,15 +637,15 @@ pub struct ThermalSpec {
     pub max_steps: usize,
 }
 
-/// Fix translations and rotations of the nodes of a structure in a range
-/// (by position). A fixed translation no longer follows the zone the node
+/// Fix translations and rotations of the nodes of a structure in a region
+/// (by position). A fixed translation no longer follows the cell the node
 /// lies in.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct StructureFix {
     pub structure: String,
     #[serde(default)]
-    pub range: Range,
+    pub region: Region,
     /// Translations ("x", "yz", ...) and rotations (about "x", ...) to fix;
     /// "" releases them.
     #[serde(default)]
@@ -657,21 +657,21 @@ pub struct StructureFix {
     pub velocity: [f64; 3],
 }
 
-/// Force and moment on each node of a structure in a range (replacing
+/// Force and moment on each node of a structure in a region (replacing
 /// those given before).
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct StructureLoad {
     pub structure: String,
     #[serde(default)]
-    pub range: Range,
+    pub region: Region,
     #[serde(default)]
     pub force: [f64; 3],
     #[serde(default)]
     pub moment: [f64; 3],
 }
 
-/// Structural elements along polylines, linked to the zones they lie in:
+/// Structural elements along polylines, linked to the cells they lie in:
 /// cables (bars with a grout annulus: rock bolts, anchors), beams (bending
 /// members: struts, frames) or piles (beams coupled to the ground by shear
 /// and normal springs).
@@ -723,7 +723,7 @@ pub struct StructureSpec {
     /// Beams and piles: plastic moment, the largest bending moment at an
     /// element end (default none: elastic).
     pub plastic_moment: Option<f64>,
-    /// Cables, piles, liners and geogrids: springs to the zones (default:
+    /// Cables, piles, liners and geogrids: springs to the cells (default:
     /// rigid links).
     pub coupling: Option<Coupling>,
 }
@@ -751,7 +751,7 @@ fn default_structure_poisson() -> f64 {
     0.3
 }
 
-/// Springs between a cable or pile and the zones around it, per unit
+/// Springs between a cable or pile and the cells around it, per unit
 /// length: along the axis (the grout of a cable, the shaft friction of a
 /// pile) and, for piles, normal to it. Their strength is the cohesion plus
 /// the effective confining stress times tan(friction) times the perimeter.
@@ -914,18 +914,18 @@ impl StructureSpec {
 }
 
 /// An interface: a contact surface along interior faces of the mesh. Its
-/// grid points are separated into one copy per side, and each pair of
+/// nodes are separated into one copy per side, and each pair of
 /// copies is joined by normal and shear springs with Coulomb slip and a
 /// tensile strength (stresses per unit area of the interface).
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct InterfaceSpec {
     pub name: String,
-    /// Faces between zones of these two groups.
+    /// Faces between cells of these two groups.
     pub between: Option<[String; 2]>,
-    /// Faces whose grid points all lie in this range (by position; with
+    /// Faces whose nodes all lie in this region (by position; with
     /// `between`, faces that meet both).
-    pub range: Option<Range>,
+    pub region: Option<Region>,
     /// Stiffnesses: stress per unit relative displacement (Pa/m).
     pub normal_stiffness: f64,
     pub shear_stiffness: f64,
@@ -939,8 +939,8 @@ pub struct InterfaceSpec {
     pub dilation: f64,
     #[serde(default)]
     pub tension: f64,
-    /// "small" (default): springs join fixed pairs of grid-point copies.
-    /// "large": contact that follows the sliding: the grid points of the
+    /// "small" (default): springs join fixed pairs of node copies.
+    /// "large": contact that follows the sliding: the nodes of the
     /// first group's faces meet the faces of the second group wherever the
     /// sides have moved (needs `between`).
     #[serde(default = "default_sliding")]
@@ -998,7 +998,7 @@ impl InterfaceSpec {
         );
         ensure!(
             !self.large() || self.between.as_ref().is_some_and(|[a, b]| a != b),
-            "large sliding needs `between` two different groups (the grid points of the first group's faces meet the faces of the second)"
+            "large sliding needs `between` two different groups (the nodes of the first group's faces meet the faces of the second)"
         );
         Ok(())
     }
@@ -1068,20 +1068,20 @@ pub struct Rayleigh {
 
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
-pub struct Quiet {
+pub struct Absorbing {
     #[serde(default)]
-    pub range: Range,
+    pub region: Region,
     /// Input velocity (scaled by `motion`), applied as twice the boundary's
     /// impedance times it.
     pub velocity: Option<[f64; 3]>,
     pub motion: Option<String>,
-    /// Components the boundary frees and absorbs (default "xyz"); its grid
-    /// points keep their fixities of the others.
-    #[serde(default = "default_quiet_dof")]
+    /// Components the boundary frees and absorbs (default "xyz"); its
+    /// nodes keep their fixities of the others.
+    #[serde(default = "default_absorbing_dof")]
     pub dof: String,
 }
 
-fn default_quiet_dof() -> String {
+fn default_absorbing_dof() -> String {
     "xyz".into()
 }
 
@@ -1089,10 +1089,10 @@ fn default_quiet_dof() -> String {
 #[serde(deny_unknown_fields)]
 pub struct FreeField {
     #[serde(default)]
-    pub range: Range,
-    /// Components the free field frees and drives (default "xyz"); its grid
-    /// points keep their fixities of the others.
-    #[serde(default = "default_quiet_dof")]
+    pub region: Region,
+    /// Components the free field frees and drives (default "xyz"); its
+    /// nodes keep their fixities of the others.
+    #[serde(default = "default_absorbing_dof")]
     pub dof: String,
 }
 
@@ -1120,7 +1120,7 @@ fn default_consolidation_steps() -> usize {
 #[serde(deny_unknown_fields)]
 pub struct Seepage {
     #[serde(default)]
-    pub range: Range,
+    pub region: Region,
 }
 
 /// Fluid flow at fixed effective stresses: to a steady state (no `time`),
@@ -1129,8 +1129,8 @@ pub struct Seepage {
 #[serde(deny_unknown_fields)]
 pub struct FlowSpec {
     pub time: Option<f64>,
-    /// Steady state when the flow ratio (net over gross inflow at the grid
-    /// points) falls to this value.
+    /// Steady state when the flow ratio (net over gross inflow at the
+    /// nodes) falls to this value.
     #[serde(default = "default_flow_ratio")]
     pub ratio: f64,
     /// Step limit for the steady state.
@@ -1177,7 +1177,7 @@ impl WaterTable {
 #[serde(deny_unknown_fields)]
 pub struct PorePressure {
     #[serde(default)]
-    pub range: Range,
+    pub region: Region,
     /// Elevation (z) at which the given value holds.
     #[serde(default)]
     pub elevation: f64,
@@ -1218,13 +1218,13 @@ fn default_safety_tolerance() -> f64 {
     0.005
 }
 
-/// Stresses of the (non-null) zones in a range, linear in elevation, at the
-/// zone centroids. Components not given keep their values.
+/// Stresses of the (non-empty) cells in a region, linear in elevation, at the
+/// cell centroids. Components not given keep their values.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct InitialStress {
     #[serde(default)]
-    pub range: Range,
+    pub region: Region,
     /// Elevation (z) at which the given values hold.
     #[serde(default)]
     pub elevation: f64,
@@ -1260,14 +1260,14 @@ impl Linear {
 pub struct Assign {
     pub material: String,
     #[serde(default)]
-    pub range: Range,
+    pub region: Region,
 }
 
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Fix {
     #[serde(default)]
-    pub range: Range,
+    pub region: Region,
     /// Components to fix, any of "x", "y", "z" (for example "xyz").
     pub dof: String,
     /// Prescribed velocity of the fixed components (default zero).
@@ -1281,16 +1281,16 @@ pub struct Fix {
 #[serde(deny_unknown_fields)]
 pub struct Free {
     #[serde(default)]
-    pub range: Range,
+    pub region: Region,
     pub dof: String,
 }
 
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct Pressure {
-    /// Boundary faces whose grid points are all in the range.
+    /// Boundary faces whose nodes are all in the region.
     #[serde(default)]
-    pub range: Range,
+    pub region: Region,
     /// Normal pressure, positive pushing into the material, at the face
     /// centroid (a value, or [value, gradient] in z from `elevation`).
     pub value: Linear,
@@ -1369,7 +1369,7 @@ impl Model {
             "settings.damping must be in [0, 1)"
         );
         for (i, m) in self.material.iter().enumerate() {
-            ensure!(m.name != "null", "material name \"null\" is reserved");
+            ensure!(m.name != "none", "material name \"none\" is reserved");
             ensure!(
                 !self.material[..i].iter().any(|o| o.name == m.name),
                 "material \"{}\" is defined twice",
@@ -1381,10 +1381,10 @@ impl Model {
                 m.hoek_brown()
                     .with_context(|| format!("material \"{}\"", m.name))?;
             }
-            if m.model == "ubiquitous-joint" {
+            if m.model == "weak-plane" {
                 ensure!(
                     m.joint_dip.is_some_and(|d| (0.0..=90.0).contains(&d)) && m.joint_dip_direction.is_some(),
-                    "material \"{}\": ubiquitous-joint needs joint_dip (0 to 90 degrees) and joint_dip_direction",
+                    "material \"{}\": weak-plane needs joint_dip (0 to 90 degrees) and joint_dip_direction",
                     m.name
                 );
                 ensure!(
@@ -1428,9 +1428,9 @@ impl Model {
                 ensure!(
                     t.is_empty()
                         || if *name == "cap_table" {
-                            m.model == "double-yield"
+                            m.model == "mohr-coulomb-cap"
                         } else {
-                            ["strain-softening", "double-yield"].contains(&m.model.as_str())
+                            ["strain-softening", "mohr-coulomb-cap"].contains(&m.model.as_str())
                         },
                     "material \"{}\": {name} does not belong to model \"{}\"",
                     m.name,
@@ -1468,16 +1468,16 @@ impl Model {
                 m.creep().with_context(|| format!("material \"{}\"", m.name))?;
             }
             ensure!(
-                m.model != "double-yield" || !m.cap_table.is_empty(),
-                "material \"{}\": double-yield needs cap_table",
+                m.model != "mohr-coulomb-cap" || !m.cap_table.is_empty(),
+                "material \"{}\": mohr-coulomb-cap needs cap_table",
                 m.name
             );
-            if m.model == "finn" {
-                m.finn().with_context(|| format!("material \"{}\"", m.name))?;
+            if m.model == "byrne" {
+                m.byrne().with_context(|| format!("material \"{}\"", m.name))?;
             } else {
                 ensure!(
                     m.c1.is_none() && m.c2.is_none() && m.relative_density.is_none(),
-                    "material \"{}\": c1, c2 and relative_density belong to model \"finn\"",
+                    "material \"{}\": c1, c2 and relative_density belong to model \"byrne\"",
                     m.name
                 );
             }
@@ -1489,18 +1489,18 @@ impl Model {
                 f.name
             );
             ensure!(
-                f.between.is_some() || f.range.is_some(),
-                "interface \"{}\": give between (two zone groups) or a range of faces",
+                f.between.is_some() || f.region.is_some(),
+                "interface \"{}\": give between (two cell groups) or a region of faces",
                 f.name
             );
             ensure!(
                 f.between.as_ref().is_none_or(|b| b[0] != b[1]),
-                "interface \"{}\": between needs two different zone groups",
+                "interface \"{}\": between needs two different cell groups",
                 f.name
             );
             ensure!(
-                f.range.as_ref().is_none_or(|r| r.group.is_none() && r.set.is_none()),
-                "interface \"{}\": the range selects faces by position (use between for zone groups)",
+                f.region.as_ref().is_none_or(|r| r.group.is_none() && r.set.is_none()),
+                "interface \"{}\": the region selects faces by position (use between for cell groups)",
                 f.name
             );
             f.check().with_context(|| format!("interface \"{}\"", f.name))?;
@@ -1537,7 +1537,7 @@ impl Model {
             );
             for a in &s.assign {
                 ensure!(
-                    a.material == "null" || self.material.iter().any(|m| m.name == a.material),
+                    a.material == "none" || self.material.iter().any(|m| m.name == a.material),
                     "stage \"{}\": unknown material \"{}\"",
                     s.name,
                     a.material
@@ -1549,7 +1549,7 @@ impl Model {
             for f in &s.free {
                 dof_mask(&f.dof)?;
             }
-            for q in &s.quiet {
+            for q in &s.absorbing {
                 dof_mask(&q.dof)?;
             }
             for f in &s.free_field {
@@ -1562,7 +1562,7 @@ impl Model {
                     }
                 }
             }
-            let named = s.structure_fix.iter().map(|f| (&f.structure, &f.range)).chain(s.structure_load.iter().map(|f| (&f.structure, &f.range)));
+            let named = s.structure_fix.iter().map(|f| (&f.structure, &f.region)).chain(s.structure_load.iter().map(|f| (&f.structure, &f.region)));
             for (name, r) in named {
                 ensure!(
                     self.structure.iter().any(|f| &f.name == name),
@@ -1571,7 +1571,7 @@ impl Model {
                 );
                 ensure!(
                     r.group.is_none() && r.set.is_none(),
-                    "stage \"{}\": structure node ranges select by position (no group or set)",
+                    "stage \"{}\": structure node regions select by position (no group or set)",
                     s.name
                 );
             }
@@ -1609,8 +1609,8 @@ impl Model {
                     s.name
                 );
                 ensure!(
-                    st.range.set.is_none(),
-                    "stage \"{}\": initial_stress ranges select zones (use group, not set)",
+                    st.region.set.is_none(),
+                    "stage \"{}\": initial_stress regions select cells (use group, not set)",
                     s.name
                 );
             }
@@ -1632,7 +1632,7 @@ impl Model {
                 .fix
                 .iter()
                 .map(|f| &f.motion)
-                .chain(s.quiet.iter().map(|q| &q.motion))
+                .chain(s.absorbing.iter().map(|q| &q.motion))
                 .chain(s.pressure.iter().map(|p| &p.motion));
             for m in motions.flatten() {
                 ensure!(
@@ -1683,7 +1683,7 @@ impl Model {
                     s.name
                 );
                 ensure!(
-                    self.material.iter().all(|m| m.model == "null" || m.density > 0.0),
+                    self.material.iter().all(|m| m.model == "none" || m.density > 0.0),
                     "stage \"{}\": dynamic analysis needs a density for every material",
                     s.name
                 );
@@ -1853,52 +1853,52 @@ impl Model {
 
     /// Check the mesh specification (without generating or reading it).
     pub fn check_mesh_spec(&self) -> Result<()> {
-        if let MeshSpec::Brick { size, zones, .. } = &self.mesh {
-            ensure!(zones.iter().all(|&n| n > 0), "brick zones must be positive");
-            ensure!(size.iter().all(|&s| s > 0.0), "brick size must be positive");
+        if let MeshSpec::Box { size, cells, .. } = &self.mesh {
+            ensure!(cells.iter().all(|&n| n > 0), "box cells must be positive");
+            ensure!(size.iter().all(|&s| s > 0.0), "box size must be positive");
         }
         Ok(())
     }
 }
 
-/// The constitutive models (besides "null").
+/// The constitutive models (besides "none").
 pub const MODELS: [&str; 13] = [
     "elastic",
     "mohr-coulomb",
     "strain-softening",
     "hoek-brown",
-    "ubiquitous-joint",
+    "weak-plane",
     "cam-clay",
     "drucker-prager",
-    "double-yield",
+    "mohr-coulomb-cap",
     "burgers",
     "burgers-mohr",
     "power",
     "power-mohr",
-    "finn",
+    "byrne",
 ];
 
 impl MaterialSpec {
     /// Models whose strength is Mohr-Coulomb (with cohesion, friction,
     /// dilation and tension).
     pub fn has_mohr_coulomb(&self) -> bool {
-        ["mohr-coulomb", "strain-softening", "double-yield", "burgers-mohr", "power-mohr", "finn"]
+        ["mohr-coulomb", "strain-softening", "mohr-coulomb-cap", "burgers-mohr", "power-mohr", "byrne"]
             .contains(&self.model.as_str())
     }
 
-    /// Finn constants C1 and C2.
-    pub fn finn(&self) -> Result<[f64; 2]> {
+    /// Byrne constants C1 and C2.
+    pub fn byrne(&self) -> Result<[f64; 2]> {
         let c1 = match (self.c1, self.relative_density) {
             (Some(c1), None) => c1,
             (None, Some(dr)) => {
                 ensure!(dr > 0.0 && dr <= 100.0, "relative_density must be in (0, 100] percent");
-                ensure!(self.c2.is_none(), "finn takes c2 with c1, not with relative_density");
+                ensure!(self.c2.is_none(), "byrne takes c2 with c1, not with relative_density");
                 7600.0 * dr.powf(-2.5)
             }
-            _ => bail!("finn needs c1 or relative_density"),
+            _ => bail!("byrne needs c1 or relative_density"),
         };
         let c2 = self.c2.unwrap_or(0.4 / c1);
-        ensure!(c1 > 0.0 && c2 > 0.0, "finn needs c1 > 0 and c2 > 0");
+        ensure!(c1 > 0.0 && c2 > 0.0, "byrne needs c1 > 0 and c2 > 0");
         Ok([c1, c2])
     }
 
@@ -2050,12 +2050,12 @@ impl MaterialSpec {
 
     /// Bulk and shear modulus.
     pub fn elastic_moduli(&self) -> Result<(f64, f64)> {
-        if self.model == "null" {
+        if self.model == "none" {
             return Ok((0.0, 0.0));
         }
         ensure!(
             MODELS.contains(&self.model.as_str()),
-            "unknown model \"{}\" (use {} or null)",
+            "unknown model \"{}\" (use {} or none)",
             self.model,
             MODELS.join(", ")
         );
@@ -2092,7 +2092,7 @@ impl MaterialSpec {
     }
 }
 
-/// Evaluates ranges against a mesh.
+/// Evaluates regions against a mesh.
 pub struct Selector {
     tol: f64,
 }
@@ -2102,7 +2102,7 @@ impl Selector {
         Selector::from_bounds(mesh.bounds())
     }
 
-    /// Selector for a model with this bounding box (the tolerance of range
+    /// Selector for a model with this bounding box (the tolerance of region
     /// limits is 1e-6 of its diagonal).
     pub fn from_bounds((lo, hi): ([f64; 3], [f64; 3])) -> Selector {
         let d =
@@ -2112,8 +2112,8 @@ impl Selector {
         }
     }
 
-    /// The geometric conditions of a range at a point.
-    pub fn geometric(&self, r: &Range, p: [f64; 3]) -> bool {
+    /// The geometric conditions of a region at a point.
+    pub fn geometric(&self, r: &Region, p: [f64; 3]) -> bool {
         let inside = |iv: &Option<[f64; 2]>, v: f64| match iv {
             Some([a, b]) => v >= a.min(*b) - self.tol && v <= a.max(*b) + self.tol,
             None => true,
@@ -2150,33 +2150,33 @@ impl Selector {
             .map(|i| i as u32)
             .with_context(|| {
                 format!(
-                    "unknown zone group \"{name}\" (groups: {})",
+                    "unknown cell group \"{name}\" (groups: {})",
                     mesh.group_names.join(", ")
                 )
             })
     }
 
-    pub fn zone(&self, mesh: &Mesh, r: &Range, z: usize) -> Result<bool> {
+    pub fn cell(&self, mesh: &Mesh, r: &Region, z: usize) -> Result<bool> {
         ensure!(
             r.set.is_none(),
-            "zone ranges cannot use \"set\" (use \"group\")"
+            "cell regions cannot use \"set\" (use \"group\")"
         );
         if let Some(g) = &r.group {
-            if mesh.zone_group[z] != Self::group_id(mesh, g)? {
+            if mesh.cell_group[z] != Self::group_id(mesh, g)? {
                 return Ok(false);
             }
         }
         Ok(self.geometric(r, mesh.centroid(z)))
     }
 
-    /// Grid-point mask for a range.
-    pub fn nodes(&self, mesh: &Mesh, r: &Range) -> Result<Vec<bool>> {
+    /// Node mask for a region.
+    pub fn nodes(&self, mesh: &Mesh, r: &Region) -> Result<Vec<bool>> {
         let mut mask: Vec<bool> = mesh.nodes.iter().map(|&p| self.geometric(r, p)).collect();
         if let Some(s) = &r.set {
             let set = mesh.node_sets.get(s).with_context(|| {
                 let names: Vec<&str> = mesh.node_sets.keys().map(String::as_str).collect();
                 format!(
-                    "unknown grid-point set \"{s}\" (sets: {})",
+                    "unknown node set \"{s}\" (sets: {})",
                     names.join(", ")
                 )
             })?;
@@ -2191,9 +2191,9 @@ impl Selector {
         if let Some(g) = &r.group {
             let gi = Self::group_id(mesh, g)?;
             let mut ing = vec![false; mesh.nodes.len()];
-            for z in 0..mesh.zone_count() {
-                if mesh.zone_group[z] == gi {
-                    for &n in mesh.zone_node_slice(z) {
+            for z in 0..mesh.cell_count() {
+                if mesh.cell_group[z] == gi {
+                    for &n in mesh.cell_node_slice(z) {
                         ing[n as usize] = true;
                     }
                 }

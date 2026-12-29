@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type Edit, type PreviewMeta, type Surface } from "./api";
 import ModelView, { type Overlay, type Pick, type PlotSettings } from "./ModelView";
-import { FIXITY_LABELS, PREVIEW_QUANTITIES, RANGE_LABELS, STRUCTURE_QUANTITIES, categoryColor, formatValue } from "./fields";
+import { FIXITY_LABELS, PREVIEW_QUANTITIES, REGION_LABELS, STRUCTURE_QUANTITIES, categoryColor, formatValue } from "./fields";
 import { ColorBar, rgb } from "./Legend";
-import { RANGE_FIELDS, SECTIONS, STAGE, label, tomlFloat, tomlText, tomlValue, type FieldSpec, type RefKind, type Section } from "./schema";
+import { REGION_FIELDS, SECTIONS, STAGE, label, tomlFloat, tomlText, tomlValue, type FieldSpec, type RefKind, type Section } from "./schema";
 import Sketch from "./Sketch";
 
 type Path = (string | number)[];
@@ -14,8 +14,8 @@ interface Ctx {
   names: Record<RefKind, string[]>;
   sets: string[];
   bounds: [number[], number[]] | null;
-  /** Show a range in the preview (of grid points or of zones). */
-  show: (range: unknown, points: boolean) => void;
+  /** Show a region in the preview (of nodes or of cells). */
+  show: (region: unknown, points: boolean) => void;
 }
 
 interface Props {
@@ -78,10 +78,10 @@ export default function Builder({ path, text, dirty, active, onText, onSave, onM
     [onText, say],
   );
 
-  // Preview: the stages applied, a range shown, the plotted quantity.
+  // Preview: the stages applied, a region shown, the plotted quantity.
   const [stage, setStage] = useState<number | null>(null);
-  const [range, setRange] = useState<{ range: unknown; points: boolean } | null>(null);
-  const [showNull, setShowNull] = useState(false);
+  const [region, setRegion] = useState<{ region: unknown; points: boolean } | null>(null);
+  const [showEmpty, setShowEmpty] = useState(false);
   const [surface, setSurface] = useState<Surface | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -92,13 +92,13 @@ export default function Builder({ path, text, dirty, active, onText, onSave, onM
   const seq = useRef(0);
   const shown = useRef<string | null>(null);
   useEffect(() => {
-    const key = JSON.stringify([path, text, stage, range, showNull]);
+    const key = JSON.stringify([path, text, stage, region, showEmpty]);
     if (!active || shown.current === key) return;
     const n = ++seq.current;
     const t = setTimeout(() => {
       setBusy(true);
       api
-        .preview({ model: path, text, stage: stage ?? undefined, range: range?.range, hide_materials: showNull ? undefined : "0" })
+        .preview({ model: path, text, stage: stage ?? undefined, region: region?.region, hide_materials: showEmpty ? undefined : "0" })
         .then((s) => {
           if (n !== seq.current) return;
           shown.current = key;
@@ -110,7 +110,7 @@ export default function Builder({ path, text, dirty, active, onText, onSave, onM
         .finally(() => n === seq.current && setBusy(false));
     }, 400);
     return () => clearTimeout(t);
-  }, [path, text, stage, range, showNull, active, onMeta]);
+  }, [path, text, stage, region, showEmpty, active, onMeta]);
   useEffect(() => () => onMeta(null), [onMeta]);
 
   // Ctrl+S saves (after the edits under way, and that of the field being
@@ -134,7 +134,7 @@ export default function Builder({ path, text, dirty, active, onText, onSave, onM
   const names = useMemo(() => {
     const list = (k: string) => ((model?.[k] as Obj[] | undefined) ?? []).map((x) => String(x.name ?? ""));
     return {
-      material: ["null", ...list("material")],
+      material: ["none", ...list("material")],
       group: meta?.groups ?? ["default", ...list("group")],
       motion: list("motion"),
       structure: list("structure"),
@@ -147,8 +147,8 @@ export default function Builder({ path, text, dirty, active, onText, onSave, onM
     sets: meta?.sets ?? [],
     bounds: surface?.bounds ?? null,
     show: (r, points) => {
-      setRange({ range: r ?? {}, points });
-      setPlot((p) => ({ ...p, quantity: PREVIEW_QUANTITIES.find((q) => q.key === (points ? "sel_points" : "sel_zones"))! }));
+      setRegion({ region: r ?? {}, points });
+      setPlot((p) => ({ ...p, quantity: PREVIEW_QUANTITIES.find((q) => q.key === (points ? "sel_points" : "sel_cells"))! }));
     },
   };
   const toggle = (key: string, on?: boolean) =>
@@ -160,7 +160,7 @@ export default function Builder({ path, text, dirty, active, onText, onSave, onM
     });
 
   const q = plot.quantity;
-  const categories = q.key === "group" ? meta?.groups ?? [] : q.key === "material" ? meta?.materials ?? [] : q.key === "fixity" ? FIXITY_LABELS : q.key.startsWith("sel_") ? RANGE_LABELS : [];
+  const categories = q.key === "group" ? meta?.groups ?? [] : q.key === "material" ? meta?.materials ?? [] : q.key === "fixity" ? FIXITY_LABELS : q.key.startsWith("sel_") ? REGION_LABELS : [];
   const present = useMemo(() => {
     if (!surface || !q.categorical) return [];
     const data = surface.data.get(q.field);
@@ -290,7 +290,7 @@ export default function Builder({ path, text, dirty, active, onText, onSave, onM
             </select>
           </label>
           <label className="check">
-            <input type="checkbox" checked={showNull} onChange={(e) => setShowNull(e.target.checked)} /> null zones
+            <input type="checkbox" checked={showEmpty} onChange={(e) => setShowEmpty(e.target.checked)} /> empty cells
           </label>
           <label className="check">
             <input type="checkbox" checked={plot.edges} onChange={(e) => setPlot({ ...plot, edges: e.target.checked })} /> edges
@@ -300,14 +300,14 @@ export default function Builder({ path, text, dirty, active, onText, onSave, onM
               <input type="checkbox" checked={showLines} onChange={(e) => setShowLines(e.target.checked)} /> structures
             </label>
           )}
-          <label className="check" title="opacity of the zones">
+          <label className="check" title="opacity of the cells">
             opacity
             <input type="range" min={0.05} max={1} step={0.05} value={plot.opacity ?? 1} onChange={(e) => setPlot({ ...plot, opacity: +e.target.value })} style={{ width: 70 }} />
           </label>
-          {range && (
+          {region && (
             <span className="pill">
-              range: {meta?.selected_zones ?? "?"} zones, {meta?.selected_points ?? "?"} grid points
-              <button className="link" onClick={() => setRange(null)}>
+              region: {meta?.selected_cells ?? "?"} cells, {meta?.selected_points ?? "?"} nodes
+              <button className="link" onClick={() => setRegion(null)}>
                 clear
               </button>
             </span>
@@ -372,7 +372,7 @@ function PreviewPick({ surface, pick, meta, onClose }: { surface: Surface; pick:
   return (
     <div className="pick">
       <div className="panel-title">
-        Zone {get("zone_id")}{" "}
+        Cell {get("cell_id")}{" "}
         <button className="link" onClick={onClose}>
           close
         </button>
@@ -658,8 +658,8 @@ function FieldRow({ spec, value, path, ctx }: { spec: FieldSpec; value: unknown;
         </span>,
       );
     }
-    case "range":
-      return <RangeEditor spec={spec} value={value as Obj | undefined} path={path} ctx={ctx} />;
+    case "region":
+      return <RegionEditor spec={spec} value={value as Obj | undefined} path={path} ctx={ctx} />;
     case "toml":
       return row(<TextInput mono value={value === undefined ? "" : tomlValue(value)} onCommit={(s) => (s.trim() === "" ? remove() : set(s))} />);
     case "object":
@@ -712,18 +712,18 @@ function FieldRow({ spec, value, path, ctx }: { spec: FieldSpec; value: unknown;
   }
 }
 
-/** A range: intervals in x, y and z, a group, a set, a sphere or cylinder. */
-function RangeEditor({ spec, value, path, ctx }: { spec: FieldSpec; value: Obj | undefined; path: Path; ctx: Ctx }) {
+/** A region: intervals in x, y and z, a group, a set, a sphere or cylinder. */
+function RegionEditor({ spec, value, path, ctx }: { spec: FieldSpec; value: Obj | undefined; path: Path; ctx: Ctx }) {
   const r = value ?? {};
   const b = ctx.bounds;
   const empty = Object.keys(r).length === 0;
   return (
-    <div className="range-ed">
-      <div className="range-head">
+    <div className="region-ed">
+      <div className="region-head">
         <span className="field-label" title={spec.help}>
-          range {empty && <span className="muted">(all)</span>}
+          region {empty && <span className="muted">(all)</span>}
         </span>
-        <button className="link" title="show the range in the preview" onClick={() => ctx.show(r, !!spec.points)}>
+        <button className="link" title="show the region in the preview" onClick={() => ctx.show(r, !!spec.points)}>
           ◎ show
         </button>
       </div>
@@ -772,7 +772,7 @@ function RangeEditor({ spec, value, path, ctx }: { spec: FieldSpec; value: Obj |
           </select>
         </div>
       )}
-      {RANGE_FIELDS.filter((f) => f.kind === "toml").map((f) => (
+      {REGION_FIELDS.filter((f) => f.kind === "toml").map((f) => (
         <div key={f.key} className="axis">
           <span title={f.help}>{f.key}</span>
           <TextInput mono placeholder={f.help} value={r[f.key] === undefined ? "" : tomlValue(r[f.key])} onCommit={(s) => ctx.edit([s.trim() === "" ? { op: "remove", path: [...path, f.key] } : { op: "set", path: [...path, f.key], value: s }])} />

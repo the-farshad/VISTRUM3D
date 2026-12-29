@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-/// Mass scaling for the static solution with a unit time step. Grid-point
+/// Mass scaling for the static solution with a unit time step. Node
 /// masses (one per direction) are this factor times (1 + damping) times a
 /// bound on the stiffness row sums. Central differences need masses of at
 /// least a quarter of the row sums; local damping can raise the effective
@@ -103,7 +103,7 @@ pub struct StageResult {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct InterfaceStatus {
     pub name: String,
-    /// Active pairs of grid-point copies, those slipping and those open.
+    /// Active pairs of node copies, those slipping and those open.
     pub pairs: u64,
     pub slipping: u64,
     pub open: u64,
@@ -130,7 +130,7 @@ pub struct Creep {
 pub struct Thermal {
     pub steady: bool,
     pub steps: usize,
-    /// Heat ratio: net over gross heat flow at the grid points.
+    /// Heat ratio: net over gross heat flow at the nodes.
     pub ratio: f64,
     /// Transient: the time conducted and the time step.
     pub time: f64,
@@ -145,7 +145,7 @@ pub struct Flow {
     /// Steady state (or transient for `time`).
     pub steady: bool,
     pub steps: usize,
-    /// Flow ratio (net over gross inflow at the grid points) at the end.
+    /// Flow ratio (net over gross inflow at the nodes) at the end.
     pub ratio: f64,
     /// Flow time in seconds (transient), and the time step.
     pub time: f64,
@@ -189,17 +189,17 @@ pub struct Trial {
 }
 
 /// Steps between updates of what depends on the grid's coordinates in large
-/// strain (masses, pressures, interfaces; see `sync_geometry`). The zones'
+/// strain (masses, pressures, interfaces; see `sync_geometry`). The cells'
 /// strains and forces follow the moving grid at every step.
 const LARGE_STRAIN_SYNC: usize = 50;
 
-/// A change of fixities or pressures by the script; the range is that
+/// A change of fixities or pressures by the script; the region is that
 /// given to the script function.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum ScriptAction {
-    Fix { range: serde_json::Value, dof: String, velocity: [f64; 3] },
-    Free { range: serde_json::Value, dof: String },
-    Pressure { range: serde_json::Value, value: f64 },
+    Fix { region: serde_json::Value, dof: String, velocity: [f64; 3] },
+    Free { region: serde_json::Value, dof: String },
+    Pressure { region: serde_json::Value, value: f64 },
 }
 
 /// The script's part of a checkpoint: its changes so far (and their
@@ -226,9 +226,9 @@ struct StageCtx {
     flow_dt: Option<f64>,
 }
 
-/// The exchange of ghost-zone corner coordinates: the local zones each
+/// The exchange of ghost-cell corner coordinates: the local cells each
 /// neighbor holds as ghosts and this rank's ghosts from each neighbor (by
-/// global index), with offsets in values (24 per zone).
+/// global index), with offsets in values (24 per cell).
 struct GhostPlan {
     send: Vec<usize>,
     send_off: Vec<usize>,
@@ -277,14 +277,14 @@ enum ColumnBase {
     /// Prescribed velocity, scaled by the motion value at that index (-1:
     /// none).
     Fixed(f64, i32),
-    /// Quiet (impedance per unit area) with an input velocity scaled by the
+    /// Absorbing (impedance per unit area) with an input velocity scaled by the
     /// motion value at that index (-1: none).
-    Quiet(f64, f64, i32),
+    Absorbing(f64, f64, i32),
 }
 
 /// A one-dimensional free-field column (per unit area, linear elastic,
 /// starting at rest: it carries the changes of a dynamic stage), stepped on
-/// every rank alike along with the grid. Its zones lie between the levels
+/// every rank alike along with the grid. Its cells lie between the levels
 /// `z`; each has density, bulk and shear modulus and the stiffness of its
 /// pore water (Kw / n undrained, else 0).
 struct FreeColumn {
@@ -292,7 +292,7 @@ struct FreeColumn {
     props: Vec<[f64; 4]>,
     mass: Vec<f64>,
     vel: Vec<[f64; 3]>,
-    /// Per zone: shear stresses xz and yz, effective vertical and lateral
+    /// Per cell: shear stresses xz and yz, effective vertical and lateral
     /// stress, pore pressure.
     stress: Vec<[f64; 5]>,
     base: [ColumnBase; 3],
@@ -328,7 +328,7 @@ impl FreeColumn {
         }
     }
 
-    /// One step of dt with the motion values `mval`: the zones' stresses
+    /// One step of dt with the motion values `mval`: the cells' stresses
     /// from the velocities, then the velocities, as the grid steps.
     fn step(&mut self, mval: &[f64], dt: f64) {
         let l = self.z.len();
@@ -365,7 +365,7 @@ impl FreeColumn {
                 let v = old[a];
                 self.vel[j][a] = match (j, self.base[a]) {
                     (0, ColumnBase::Fixed(v, mo)) => v * motion(mo),
-                    (0, ColumnBase::Quiet(c, vin, mo)) => {
+                    (0, ColumnBase::Absorbing(c, vin, mo)) => {
                         let md = m / dt;
                         let input = if mo >= 0 { 2.0 * c * vin * mval[mo as usize] } else { 0.0 };
                         ((md - 0.5 * c) * v + f + input) / (md + 0.5 * c)
@@ -376,7 +376,7 @@ impl FreeColumn {
                     }
                 };
             }
-            // The levels' stresses: the zones' weighted by their heights.
+            // The levels' stresses: the cells' weighted by their heights.
             let (mut w, mut st) = (0.0, [0.0; 4]);
             for zj in [j.wrapping_sub(1), j] {
                 if zj < l - 1 {
@@ -400,19 +400,19 @@ impl FreeColumn {
 
 pub struct Simulation<'c> {
     pub model: Model,
-    /// This rank's zones and grid points.
+    /// This rank's cells and nodes.
     pub part: Part,
     pub comm: &'c dyn Comm,
     dev: Box<dyn Device>,
     sel: Selector,
     opts: Options,
-    /// Local zone -> material row (0 = null).
+    /// Local cell -> material row (0 = none).
     pub zmat: Vec<i32>,
-    /// Material rows of the ghost zones (kept like those of local zones).
+    /// Material rows of the ghost cells (kept like those of local cells).
     ghost_zmat: Vec<i32>,
     fix: Vec<i32>,
     vfix: Vec<f64>,
-    /// Pore pressure condition of each grid point (device::PF_*).
+    /// Pore pressure condition of each node (device::PF_*).
     pfix: Vec<i32>,
     /// Mechanical steps change the pore pressures (undrained).
     undrained: bool,
@@ -422,18 +422,18 @@ pub struct Simulation<'c> {
     pub time: f64,
     stage_time: f64,
     creep_dt: f64,
-    /// Pressure by face (sorted global grid-point indices).
+    /// Pressure by face (sorted global node indices).
     face_pressure: HashMap<Vec<u64>, (f64, Option<usize>)>,
     /// The free-field column of the current dynamic stage.
     free_column: Option<FreeColumn>,
-    /// Motion of each grid point's prescribed velocity (-1: none).
+    /// Motion of each node's prescribed velocity (-1: none).
     vmot: Vec<i32>,
-    /// Heat: fixed temperatures of grid points, heat fluxes and convection
+    /// Heat: fixed temperatures of nodes, heat fluxes and convection
     /// (coefficient, ambient temperature) by face, and heat sources of the
-    /// local zones (power per unit volume).
+    /// local cells (power per unit volume).
     tfix: Vec<i32>,
     face_flux: HashMap<Vec<u64>, f64>,
-    /// Groundwater: well inflow at each grid point, recharge by face.
+    /// Groundwater: well inflow at each node, recharge by face.
     well_rate: Vec<f64>,
     face_recharge: HashMap<Vec<u64>, f64>,
     face_conv: HashMap<Vec<u64>, (f64, f64)>,
@@ -450,7 +450,7 @@ pub struct Simulation<'c> {
     large: bool,
     /// The mesh's coordinates, once the grid has moved (the weights keep the
     /// volumes of the mesh: mass is conserved; stage changes and structural
-    /// links refer to the mesh), and those of the ghost zones (centroids,
+    /// links refer to the mesh), and those of the ghost cells (centroids,
     /// corners).
     ref_pos: Option<Vec<f64>>,
     ref_ghost: (Vec<[f64; 3]>, Vec<[[f64; 3]; 8]>),
@@ -459,12 +459,12 @@ pub struct Simulation<'c> {
     ls: Option<StageCtx>,
     ghost_plan: Option<GhostPlan>,
     pressure_faces: Option<Vec<crate::partition::Face>>,
-    /// Per-corner volumes of the zones in the mesh, for the weights once the
+    /// Per-corner volumes of the cells in the mesh, for the weights once the
     /// grid has moved (until the stage changes the materials).
     mesh_volumes: Option<Vec<f64>>,
     /// The model's script, whether it ends the running solve (and ended
     /// one of the running stage), the stage running and the last ratio of
-    /// its solve, and the grid points of the script's point queries.
+    /// its solve, and the nodes of the script's point queries.
     script: Option<crate::script::Script>,
     halt: bool,
     script_ended: bool,
@@ -478,11 +478,11 @@ pub struct Simulation<'c> {
     /// Strain-softening property tables.
     tab: Vec<f64>,
     pub step: usize,
-    /// Recorded grid points: local index on the rank that owns each one.
+    /// Recorded nodes: local index on the rank that owns each one.
     hist_nodes: Vec<Option<usize>>,
-    /// Coordinates of the recorded grid points.
+    /// Coordinates of the recorded nodes.
     hist_points: Vec<[f64; 3]>,
-    /// Force histories: name and owned local grid points.
+    /// Force histories: name and owned local nodes.
     hist_forces: Vec<(String, Vec<u32>)>,
     pub stop: Arc<AtomicBool>,
     stop_file_checked: Instant,
@@ -491,7 +491,7 @@ pub struct Simulation<'c> {
     /// Called on rank 0 after each stage's results are written.
     pub on_stage: Option<Box<dyn FnMut(usize, &StageResult) + 'c>>,
     xranks: Vec<usize>,
-    /// Totals at shared grid points, and the exchange buffers for them.
+    /// Totals at shared nodes, and the exchange buffers for them.
     asm: crate::partition::Assembly,
     send_off: Vec<usize>,
     recv_off: Vec<usize>,
@@ -542,14 +542,14 @@ pub fn material_table(model: &Model) -> Result<(Vec<f64>, Vec<f64>)> {
             "mohr-coulomb" => device::MODEL_MOHR,
             "strain-softening" => device::MODEL_SOFTENING,
             "hoek-brown" => device::MODEL_HOEK,
-            "ubiquitous-joint" => device::MODEL_UBIQUITOUS,
+            "weak-plane" => device::MODEL_WEAK_PLANE,
             "cam-clay" => device::MODEL_CAMCLAY,
             "drucker-prager" => device::MODEL_DRUCKER,
-            "double-yield" => device::MODEL_DOUBLE,
-            "finn" => device::MODEL_FINN,
+            "mohr-coulomb-cap" => device::MODEL_CAP,
+            "byrne" => device::MODEL_BYRNE,
             "burgers" | "burgers-mohr" => device::MODEL_BURGERS,
             "power" | "power-mohr" => device::MODEL_POWER,
-            _ => device::MODEL_NULL,
+            _ => device::MODEL_NONE,
         };
         let mut row = device::material_row(
             code,
@@ -568,7 +568,7 @@ pub fn material_table(model: &Model) -> Result<(Vec<f64>, Vec<f64>)> {
             let t = hb[2] * hb[0] / hb[1];
             row[11] = if m.tension > 0.0 { t.min(m.tension) } else { t };
         }
-        if code == device::MODEL_UBIQUITOUS {
+        if code == device::MODEL_WEAK_PLANE {
             let dip = m.joint_dip.unwrap_or(0.0).to_radians();
             let dd = m.joint_dip_direction.unwrap_or(0.0).to_radians();
             let tf = m.joint_friction.to_radians().tan();
@@ -597,10 +597,10 @@ pub fn material_table(model: &Model) -> Result<(Vec<f64>, Vec<f64>)> {
             row[device::MAT_CREEP..device::MAT_CREEP + 3].copy_from_slice(&m.creep()?);
             row[device::MAT_CREEP_PLASTIC] = m.has_mohr_coulomb() as i32 as f64;
         }
-        if code == device::MODEL_FINN {
-            row[device::MAT_FINN..device::MAT_FINN + 2].copy_from_slice(&m.finn()?);
+        if code == device::MODEL_BYRNE {
+            row[device::MAT_BYRNE..device::MAT_BYRNE + 2].copy_from_slice(&m.byrne()?);
         }
-        if code == device::MODEL_DOUBLE {
+        if code == device::MODEL_CAP {
             row[device::MAT_CAP_TABLE] = tab.len() as f64;
             tab.push(m.cap_table.len() as f64);
             for p in &m.cap_table {
@@ -703,17 +703,17 @@ pub fn retention_saturation(r: &crate::model::Retention, floor: f64, p: f64) -> 
     (r.residual + (1.0 - r.residual) * se, p)
 }
 
-/// Pore pressure of local zone `l`: the mean of its grid points' values (as
+/// Pore pressure of local cell `l`: the mean of its nodes' values (as
 /// in the kernels).
-pub fn zone_pore_pressure(part: &Part, pp: &[f64], l: usize) -> f64 {
-    let nodes = part.zone_nodes(l);
+pub fn cell_pore_pressure(part: &Part, pp: &[f64], l: usize) -> f64 {
+    let nodes = part.cell_nodes(l);
     nodes.iter().map(|&n| pp[n as usize]).sum::<f64>() / nodes.len() as f64
 }
 
-/// Pore pressure of local zone `l` acting on its skeleton: suctions count
-/// times the saturation (as `zone_water_pressure` in the kernels).
-pub fn zone_water_pressure(part: &Part, pp: &[f64], sat: &[f64], l: usize) -> f64 {
-    let nodes = part.zone_nodes(l);
+/// Pore pressure of local cell `l` acting on its skeleton: suctions count
+/// times the saturation (as `cell_water_pressure` in the kernels).
+pub fn cell_water_pressure(part: &Part, pp: &[f64], sat: &[f64], l: usize) -> f64 {
+    let nodes = part.cell_nodes(l);
     let p = |n: usize| if pp[n] < 0.0 { sat[n] * pp[n] } else { pp[n] };
     nodes.iter().map(|&n| p(n as usize)).sum::<f64>() / nodes.len() as f64
 }
@@ -773,7 +773,7 @@ impl<'c> Simulation<'c> {
         let mut hist_nodes = Vec::new();
         let mut hist_points = Vec::new();
         if let Some(h) = &model.history {
-            // The nearest grid point over all ranks (lowest index on ties).
+            // The nearest node over all ranks (lowest index on ties).
             for p in &h.points {
                 let mut best = (f64::INFINITY, u64::MAX, usize::MAX);
                 for n in 0..nn {
@@ -802,7 +802,7 @@ impl<'c> Simulation<'c> {
         let mut hist_forces = Vec::new();
         if let Some(h) = &model.history {
             for fh in &h.forces {
-                let mask = part.node_mask(&sel, &fh.range)?;
+                let mask = part.node_mask(&sel, &fh.region)?;
                 let local: Vec<u32> = (0..nn as u32)
                     .filter(|&l| part.owned[l as usize] != 0 && mask[l as usize])
                     .collect();
@@ -819,7 +819,7 @@ impl<'c> Simulation<'c> {
         for (i, nb) in part.neighbors.iter().enumerate() {
             anyhow::ensure!(
                 theirs[i] as usize == asm.recv_off[i + 1] - asm.recv_off[i],
-                "rank {} and rank {} disagree on their shared grid points",
+                "rank {} and rank {} disagree on their shared nodes",
                 part.rank,
                 nb.rank
             );
@@ -829,7 +829,7 @@ impl<'c> Simulation<'c> {
         let echo = comm.rank() == 0 && !opts.quiet;
         let script = model.script.as_ref().map(|sc| crate::script::Script::new(sc, &model.base_dir, echo)).transpose()?;
         Ok(Simulation {
-            zmat: vec![0; part.zone_count()],
+            zmat: vec![0; part.cell_count()],
             ghost_zmat: vec![0; part.ghost_type.len()],
             fix: vec![0; nn],
             vfix: vec![0.0; 3 * nn],
@@ -844,7 +844,7 @@ impl<'c> Simulation<'c> {
             well_rate: vec![0.0; part.node_count()],
             face_recharge: HashMap::new(),
             face_conv: HashMap::new(),
-            zsource: vec![0.0; part.zone_count()],
+            zsource: vec![0.0; part.cell_count()],
             iprops: model.interface.clone(),
             contacts,
             structs: crate::structure::Structures::new(&model.structure),
@@ -910,17 +910,17 @@ impl<'c> Simulation<'c> {
         Ok(state)
     }
 
-    /// Materials of the zones: 0 null, i the model's material i − 1.
-    pub fn zone_materials(&self) -> &[i32] {
+    /// Materials of the cells: 0 null, i the model's material i − 1.
+    pub fn cell_materials(&self) -> &[i32] {
         &self.zmat
     }
 
-    /// Fixed components of the grid points (bits 1 x, 2 y, 4 z).
+    /// Fixed components of the nodes (bits 1 x, 2 y, 4 z).
     pub fn fixities(&self) -> &[i32] {
         &self.fix
     }
 
-    /// The mean pressure of the loaded boundary faces at each grid point (0
+    /// The mean pressure of the loaded boundary faces at each node (0
     /// at others).
     pub fn point_pressures(&self) -> Vec<f64> {
         let nn = self.part.node_count();
@@ -936,14 +936,14 @@ impl<'c> Simulation<'c> {
         sum.iter().zip(&count).map(|(s, &c)| if c > 0 { s / c as f64 } else { 0.0 }).collect()
     }
 
-    /// The local zones (by centroid) and grid points in a range, in the
+    /// The local cells (by centroid) and nodes in a region, in the
     /// mesh's coordinates.
-    pub fn range_masks(&mut self, r: &crate::model::Range) -> Result<(Vec<bool>, Vec<bool>)> {
+    pub fn region_masks(&mut self, r: &crate::model::Region) -> Result<(Vec<bool>, Vec<bool>)> {
         self.swap_mesh_coordinates();
-        let zones = self.part.zone_masks(&self.sel, r);
+        let cells = self.part.cell_masks(&self.sel, r);
         self.swap_mesh_coordinates();
         let nodes = self.mesh_node_mask(r)?;
-        Ok((zones?.0, nodes))
+        Ok((cells?.0, nodes))
     }
 
     pub fn device_name(&self) -> String {
@@ -1051,7 +1051,7 @@ impl<'c> Simulation<'c> {
         Ok(())
     }
 
-    /// Velocities of the contacts' grid points from the ranks owning them
+    /// Velocities of the contacts' nodes from the ranks owning them
     /// (`advance`: after a step, which moves the points).
     fn gather_contacts(&mut self, advance: bool) -> Result<()> {
         let g = self.dev.contact_gather()?;
@@ -1060,7 +1060,7 @@ impl<'c> Simulation<'c> {
         Ok(())
     }
 
-    /// Motion of the structures' links from the ranks owning their zones.
+    /// Motion of the structures' links from the ranks owning their cells.
     fn gather_links(&mut self) -> Result<()> {
         let mut g = self.dev.link_gather()?;
         self.comm.sum(&mut g);
@@ -1069,7 +1069,7 @@ impl<'c> Simulation<'c> {
     }
 
     fn material_index(&self, name: &str) -> i32 {
-        if name == "null" {
+        if name == "none" {
             return 0;
         }
         self.model
@@ -1090,7 +1090,7 @@ impl<'c> Simulation<'c> {
     /// Apply the assignments and boundary conditions of stage `k` to the
     /// bookkeeping of this rank and to `state`.
     /// The changes select and evaluate by the mesh's coordinates, so they act
-    /// on the same zones, grid points and faces however the grid has moved
+    /// on the same cells, nodes and faces however the grid has moved
     /// (and a restart repeats them alike).
     fn apply_stage_changes(&mut self, k: usize, state: &mut State) -> Result<()> {
         self.swap_mesh_coordinates();
@@ -1108,7 +1108,7 @@ impl<'c> Simulation<'c> {
         self.mesh_volumes = None;
         for a in &spec.assign {
             let mi = self.material_index(&a.material);
-            let (local, ghost) = self.part.zone_masks(&self.sel, &a.range)?;
+            let (local, ghost) = self.part.cell_masks(&self.sel, &a.region)?;
             for (l, on) in local.into_iter().enumerate() {
                 if on {
                     if mi == 0 {
@@ -1149,7 +1149,7 @@ impl<'c> Simulation<'c> {
             }
         }
         for pp in &spec.pore_pressure {
-            let mask = self.part.node_mask(&self.sel, &pp.range)?;
+            let mask = self.part.node_mask(&self.sel, &pp.region)?;
             let mut hits = 0;
             for (n, &on) in mask.iter().enumerate() {
                 if on {
@@ -1166,24 +1166,24 @@ impl<'c> Simulation<'c> {
             }
             if self.global_count(hits) == 0.0 && root {
                 eprintln!(
-                    "warning: stage \"{}\": a pore_pressure range selects no grid points",
+                    "warning: stage \"{}\": a pore_pressure region selects no nodes",
                     spec.name
                 );
             }
         }
         for sp in &spec.seepage {
-            let mask = self.part.node_mask(&self.sel, &sp.range)?;
+            let mask = self.part.node_mask(&self.sel, &sp.region)?;
             for (n, &on) in mask.iter().enumerate() {
                 if on {
                     self.pfix[n] = device::PF_SEEPAGE;
                 }
             }
             if self.global_count(mask.iter().filter(|&&b| b).count()) == 0.0 && root {
-                eprintln!("warning: stage \"{}\": a seepage range selects no grid points", spec.name);
+                eprintln!("warning: stage \"{}\": a seepage region selects no nodes", spec.name);
             }
         }
         for st in &spec.initial_stress {
-            let (local, _) = self.part.zone_masks(&self.sel, &st.range)?;
+            let (local, _) = self.part.cell_masks(&self.sel, &st.region)?;
             let mut hits = 0;
             for (l, on) in local.into_iter().enumerate() {
                 if !on || self.zmat[l] == 0 {
@@ -1191,9 +1191,9 @@ impl<'c> Simulation<'c> {
                 }
                 hits += 1;
                 let dz = self.part.centroid(l)[2] - st.elevation;
-                // Total stresses given; zones keep effective stresses, and
+                // Total stresses given; cells keep effective stresses, and
                 // k0 relates effective stresses.
-                let p = zone_water_pressure(&self.part, &state.pp, &state.sat, l);
+                let p = cell_water_pressure(&self.part, &state.pp, &state.sat, l);
                 let mut sig = [st.xx, st.yy, st.zz, st.xy, st.yz, st.zx].map(|c| c.map(|c| c.at(dz)));
                 for v in sig[..3].iter_mut().flatten() {
                     *v += p;
@@ -1214,18 +1214,18 @@ impl<'c> Simulation<'c> {
             }
             if self.global_count(hits) == 0.0 && root {
                 eprintln!(
-                    "warning: stage \"{}\": an initial_stress range selects no zones with a material",
+                    "warning: stage \"{}\": an initial_stress region selects no cells with a material",
                     spec.name
                 );
             }
         }
         for f in &spec.fix {
             let m = dof_mask(&f.dof)?;
-            let mask = self.part.node_mask(&self.sel, &f.range)?;
+            let mask = self.part.node_mask(&self.sel, &f.region)?;
             let hits = mask.iter().filter(|&&b| b).count();
             if self.global_count(hits) == 0.0 && root {
                 eprintln!(
-                    "warning: stage \"{}\": a fix range selects no grid points",
+                    "warning: stage \"{}\": a fix region selects no nodes",
                     spec.name
                 );
             }
@@ -1244,7 +1244,7 @@ impl<'c> Simulation<'c> {
         }
         for f in &spec.free {
             let m = dof_mask(&f.dof)?;
-            let mask = self.part.node_mask(&self.sel, &f.range)?;
+            let mask = self.part.node_mask(&self.sel, &f.region)?;
             for (n, &on) in mask.iter().enumerate() {
                 if on {
                     self.fix[n] &= !m;
@@ -1259,7 +1259,7 @@ impl<'c> Simulation<'c> {
         if !spec.pressure.is_empty() {
             let faces = self.boundary_faces();
             for p in &spec.pressure {
-                let mask = self.part.node_mask(&self.sel, &p.range)?;
+                let mask = self.part.node_mask(&self.sel, &p.region)?;
                 let mut hits = 0;
                 for f in &faces {
                     if f.nodes.iter().all(|&n| mask[n as usize]) {
@@ -1272,20 +1272,20 @@ impl<'c> Simulation<'c> {
                 }
                 if self.global_count(hits) == 0.0 && root {
                     eprintln!(
-                        "warning: stage \"{}\": a pressure range selects no boundary faces",
+                        "warning: stage \"{}\": a pressure region selects no boundary faces",
                         spec.name
                     );
                 }
             }
         }
         for w in &spec.well {
-            let mask = self.part.node_mask(&self.sel, &w.range)?;
-            // Shared equally among the grid points (each counted once).
+            let mask = self.part.node_mask(&self.sel, &w.region)?;
+            // Shared equally among the nodes (each counted once).
             let owned = (0..mask.len()).filter(|&n| mask[n] && self.part.owned[n] != 0).count();
             let count = self.global_count(owned);
             if count == 0.0 {
                 if root {
-                    eprintln!("warning: stage \"{}\": a well range selects no grid points", spec.name);
+                    eprintln!("warning: stage \"{}\": a well region selects no nodes", spec.name);
                 }
                 continue;
             }
@@ -1298,10 +1298,10 @@ impl<'c> Simulation<'c> {
         if !spec.recharge.is_empty() {
             let faces = self.boundary_faces();
             for r in &spec.recharge {
-                let mask = self.part.node_mask(&self.sel, &r.range)?;
+                let mask = self.part.node_mask(&self.sel, &r.region)?;
                 let sel: Vec<_> = faces.iter().filter(|f| f.nodes.iter().all(|&n| mask[n as usize])).collect();
                 if self.global_count(sel.len()) == 0.0 && root {
-                    eprintln!("warning: stage \"{}\": a recharge range selects no boundary faces", spec.name);
+                    eprintln!("warning: stage \"{}\": a recharge region selects no boundary faces", spec.name);
                 }
                 for f in sel {
                     if r.value == 0.0 {
@@ -1314,13 +1314,13 @@ impl<'c> Simulation<'c> {
         }
         if !spec.heat_flux.is_empty() || !spec.convection.is_empty() {
             let faces = self.boundary_faces();
-            let on = |range: &crate::model::Range| -> Result<Vec<&crate::partition::Face>> {
-                let mask = self.part.node_mask(&self.sel, range)?;
+            let on = |region: &crate::model::Region| -> Result<Vec<&crate::partition::Face>> {
+                let mask = self.part.node_mask(&self.sel, region)?;
                 Ok(faces.iter().filter(|f| f.nodes.iter().all(|&n| mask[n as usize])).collect())
             };
             let mut hits = Vec::new();
             for h in &spec.heat_flux {
-                let sel = on(&h.range)?;
+                let sel = on(&h.region)?;
                 hits.push(("heat_flux", sel.len()));
                 for f in sel {
                     if h.value == 0.0 {
@@ -1331,7 +1331,7 @@ impl<'c> Simulation<'c> {
                 }
             }
             for c in &spec.convection {
-                let sel = on(&c.range)?;
+                let sel = on(&c.region)?;
                 hits.push(("convection", sel.len()));
                 for f in sel {
                     if c.coefficient == 0.0 {
@@ -1343,12 +1343,12 @@ impl<'c> Simulation<'c> {
             }
             for (what, n) in hits {
                 if self.global_count(n) == 0.0 && root {
-                    eprintln!("warning: stage \"{}\": a {what} range selects no boundary faces", spec.name);
+                    eprintln!("warning: stage \"{}\": a {what} region selects no boundary faces", spec.name);
                 }
             }
         }
         for t in &spec.temperature {
-            let mask = self.part.node_mask(&self.sel, &t.range)?;
+            let mask = self.part.node_mask(&self.sel, &t.region)?;
             let mut hits = 0;
             for (n, &on) in mask.iter().enumerate() {
                 if on {
@@ -1360,17 +1360,17 @@ impl<'c> Simulation<'c> {
                 }
             }
             if self.global_count(hits) == 0.0 && root {
-                eprintln!("warning: stage \"{}\": a temperature range selects no grid points", spec.name);
+                eprintln!("warning: stage \"{}\": a temperature region selects no nodes", spec.name);
             }
         }
         if !spec.temperature.is_empty() {
-            // Set temperatures strain nothing: the zones take them.
-            for l in 0..self.part.zone_count() {
-                state.ztemp[l] = zone_pore_pressure(&self.part, &state.temp, l);
+            // Set temperatures strain nothing: the cells take them.
+            for l in 0..self.part.cell_count() {
+                state.ztemp[l] = cell_pore_pressure(&self.part, &state.temp, l);
             }
         }
         for h in &spec.heat_source {
-            let (local, _) = self.part.zone_masks(&self.sel, &h.range)?;
+            let (local, _) = self.part.cell_masks(&self.sel, &h.region)?;
             let mut hits = 0;
             for (l, on) in local.into_iter().enumerate() {
                 if on {
@@ -1379,7 +1379,7 @@ impl<'c> Simulation<'c> {
                 }
             }
             if self.global_count(hits) == 0.0 && root {
-                eprintln!("warning: stage \"{}\": a heat_source range selects no zones", spec.name);
+                eprintln!("warning: stage \"{}\": a heat_source region selects no cells", spec.name);
             }
         }
         for c in &spec.interface {
@@ -1419,15 +1419,15 @@ impl<'c> Simulation<'c> {
         for f in &spec.structure_fix {
             let (t, r) = (mask(&f.dof)?, mask(&f.rotation)?);
             let sel = &self.sel;
-            if self.structs.set_fix(&f.structure, |p| sel.geometric(&f.range, p), t, r, f.velocity) == 0 && root {
-                eprintln!("warning: stage \"{}\": a structure_fix range selects no nodes of \"{}\"", spec.name, f.structure);
+            if self.structs.set_fix(&f.structure, |p| sel.geometric(&f.region, p), t, r, f.velocity) == 0 && root {
+                eprintln!("warning: stage \"{}\": a structure_fix region selects no nodes of \"{}\"", spec.name, f.structure);
             }
         }
         for f in &spec.structure_load {
             let l = [f.force[0], f.force[1], f.force[2], f.moment[0], f.moment[1], f.moment[2]];
             let sel = &self.sel;
-            if self.structs.set_load(&f.structure, |p| sel.geometric(&f.range, p), l) == 0 && root {
-                eprintln!("warning: stage \"{}\": a structure_load range selects no nodes of \"{}\"", spec.name, f.structure);
+            if self.structs.set_load(&f.structure, |p| sel.geometric(&f.region, p), l) == 0 && root {
+                eprintln!("warning: stage \"{}\": a structure_load region selects no nodes of \"{}\"", spec.name, f.structure);
             }
         }
         if spec.reset_displacement {
@@ -1437,7 +1437,7 @@ impl<'c> Simulation<'c> {
     }
 
     /// Counts of active, slipping and open pairs of each interface (over all
-    /// ranks: each pair counts on the rank owning its grid point).
+    /// ranks: each pair counts on the rank owning its node).
     fn interface_status(&self, d: &InterfaceData, state: &State) -> Vec<InterfaceStatus> {
         let ni = self.iprops.len();
         let mut c = vec![0.0; 3 * ni];
@@ -1473,7 +1473,7 @@ impl<'c> Simulation<'c> {
     }
 
     /// Interface springs of the current stage: each pair gets the area of
-    /// its faces whose zones on both sides are not null (no area: inactive).
+    /// its faces whose cells on both sides are not empty (no area: inactive).
     fn interface_data(&self) -> InterfaceData {
         let part = &self.part;
         let np = part.ipairs.len();
@@ -1488,14 +1488,14 @@ impl<'c> Simulation<'c> {
                 self.ghost_zmat[(-z - 1) as usize] != 0
             }
         };
-        // Area vectors from the first zone of each face, in face order (as
-        // on every rank holding the grid points).
+        // Area vectors from the first cell of each face, in face order (as
+        // on every rank holding the nodes).
         let mut area = vec![[0.0f64; 3]; np];
         for f in &part.iface {
-            if !(active(f.zones[0]) && active(f.zones[1])) || f.pair.iter().all(|&p| p < 0) {
+            if !(active(f.cells[0]) && active(f.cells[1])) || f.pair.iter().all(|&p| p < 0) {
                 continue;
             }
-            let z = f.zones[0];
+            let z = f.cells[0];
             let (pts, centroid): (Vec<[f64; 3]>, [f64; 3]) = if z >= 0 {
                 let l = z as usize;
                 let pts = f.corners.iter().map(|&c| part.point(part.znodes[8 * l + c as usize] as usize));
@@ -1538,7 +1538,7 @@ impl<'c> Simulation<'c> {
         d
     }
 
-    /// Boundary faces of the non-null zones (local zones only).
+    /// Boundary faces of the non-empty cells (local cells only).
     fn boundary_faces(&self) -> Vec<crate::partition::Face> {
         let active: Vec<bool> = self.zmat.iter().map(|&m| m != 0).collect();
         let ghost: Vec<bool> = self.ghost_zmat.iter().map(|&m| m != 0).collect();
@@ -1550,8 +1550,8 @@ impl<'c> Simulation<'c> {
     /// masses for the stiffness of the pore water too when `undrained` (and
     /// in large strain for that of the stresses of `state`).
     fn stage_data(&mut self, state: &State, undrained: bool) -> Result<StageData> {
-        // Structures: links to the zones, at the mesh's coordinates (points
-        // of the zones), and new nodes placed where those points are now.
+        // Structures: links to the cells, at the mesh's coordinates (points
+        // of the cells), and new nodes placed where those points are now.
         self.swap_mesh_coordinates();
         self.structs.find_links(&self.part, &self.zmat, &self.ghost_zmat, self.comm);
         self.swap_mesh_coordinates();
@@ -1589,29 +1589,29 @@ impl<'c> Simulation<'c> {
     }
 
     /// Masses (for static steps), external loads and interface springs at
-    /// the grid's coordinates: see `stage_data` (zs: the zones' stress
+    /// the grid's coordinates: see `stage_data` (zs: the cells' stress
     /// bounds in large strain). The weights keep the volumes of the mesh
     /// (mass is conserved when the grid moves).
     fn loads(&mut self, sat: &[f64], undrained: bool, zs: Option<&[f64]>) -> (Vec<f64>, Vec<f64>, InterfaceData) {
         let kw = if undrained { self.model.water_bulk() } else { 0.0 };
         let factor = MASS_FACTOR * (1.0 + self.model.settings.damping);
         let sub = &self.part;
-        let nz = sub.zone_count();
+        let nz = sub.cell_count();
         let zmat = &self.zmat;
-        let zm = device::zone_mass(sub, &sub.pos, zmat, &self.mats, factor, kw, zs);
+        let zm = device::cell_mass(sub, &sub.pos, zmat, &self.mats, factor, kw, zs);
         if let (Some(p), None) = (&self.ref_pos, &self.mesh_volumes) {
-            self.mesh_volumes = Some(device::zone_mass(sub, p, zmat, &self.mats, 1.0, 0.0, None));
+            self.mesh_volumes = Some(device::cell_mass(sub, p, zmat, &self.mats, 1.0, 0.0, None));
         }
         let vols = self.mesh_volumes.as_ref().unwrap_or(&zm);
         // Per-corner external loads: gravity, then the pressure of the
-        // zone's faces (in face order), so every rank forms them alike.
+        // cell's faces (in face order), so every rank forms them alike.
         let g = self.model.settings.gravity;
         let water = self.model.has_water();
         let rho_w = self.model.water_density();
         let mut zext = vec![0.0; ZF_STRIDE * nz];
         for z in 0..nz {
             let row = &self.mats[zmat[z] as usize * MAT_STRIDE..][..MAT_STRIDE];
-            let corners = sub.zone_nodes(z);
+            let corners = sub.cell_nodes(z);
             for (c, &n) in corners.iter().enumerate() {
                 let mut rho = row[device::MAT_DENSITY];
                 if water && zmat[z] != 0 {
@@ -1627,11 +1627,11 @@ impl<'c> Simulation<'c> {
             for f in self.pressure_faces() {
                 // Pressures with a motion act in dynamic stages only.
                 if let Some(&(p, None)) = self.face_pressure.get(&f.key) {
-                    let corners = self.part.zone_nodes(f.zone);
+                    let corners = self.part.cell_nodes(f.cell);
                     for (&n, na) in f.nodes.iter().zip(&f.node_area) {
                         let c = corners.iter().position(|&m| m as u32 == n).unwrap();
                         for a in 0..3 {
-                            zext[ZF_STRIDE * f.zone + 4 * c + a] -= p * na[a];
+                            zext[ZF_STRIDE * f.cell + 4 * c + a] -= p * na[a];
                         }
                     }
                 }
@@ -1643,7 +1643,7 @@ impl<'c> Simulation<'c> {
         interface_rows(&iface, factor, &mut mass);
         self.contacts.update_areas();
         self.contacts.rows(factor, &mut mass);
-        // The masses of the structures' nodes and of the grid points that
+        // The masses of the structures' nodes and of the nodes that
         // carry them.
         let per_link = self.structs.static_masses(factor);
         self.structs.add_at_grid(&per_link, &mut mass);
@@ -1657,7 +1657,7 @@ impl<'c> Simulation<'c> {
             Some(faces) => {
                 for f in faces.iter_mut() {
                     let pts: Vec<[f64; 3]> = f.nodes.iter().map(|&n| self.part.point(n as usize)).collect();
-                    f.node_area = crate::mesh::face_node_areas(&pts, self.part.centroid(f.zone));
+                    f.node_area = crate::mesh::face_node_areas(&pts, self.part.centroid(f.cell));
                 }
                 faces.clone()
             }
@@ -1671,10 +1671,10 @@ impl<'c> Simulation<'c> {
     }
 
     /// Large strain: take the grid's coordinates from the device and update
-    /// what depends on them: the ghost zones' corners, the masses of static
+    /// what depends on them: the ghost cells' corners, the masses of static
     /// steps, the pressures, the interfaces' normals and areas, and the flow
     /// data of undrained steps and consolidation. (Structural links stay:
-    /// they are points of the zones.)
+    /// they are points of the cells.)
     fn sync_geometry(&mut self) -> Result<()> {
         let pos = self.dev.get_positions()?;
         self.set_grid(pos)?;
@@ -1746,7 +1746,7 @@ impl<'c> Simulation<'c> {
         self.halt = true;
     }
 
-    /// A value at the grid point nearest to p in the mesh (over all ranks:
+    /// A value at the node nearest to p in the mesh (over all ranks:
     /// the lowest index on ties): displacement, velocity, position (3),
     /// temperature or pore pressure (1).
     pub(crate) fn script_point(&mut self, what: &str, p: [f64; 3]) -> Result<Vec<f64>> {
@@ -1771,7 +1771,7 @@ impl<'c> Simulation<'c> {
                 self.comm.min(&mut d);
                 let mut g = [if best.0 == d[0] { best.1 as f64 } else { f64::INFINITY }];
                 self.comm.min(&mut g);
-                anyhow::ensure!(g[0].is_finite(), "no grid point near {p:?}");
+                anyhow::ensure!(g[0].is_finite(), "no node near {p:?}");
                 let n = (best.0 == d[0] && best.1 as f64 == g[0]).then_some(best.2);
                 self.script_points.insert(key, n);
                 n
@@ -1790,17 +1790,17 @@ impl<'c> Simulation<'c> {
         Ok(v)
     }
 
-    /// Local grid points in a range (of the mesh's coordinates).
-    fn mesh_node_mask(&mut self, r: &crate::model::Range) -> Result<Vec<bool>> {
+    /// Local nodes in a region (of the mesh's coordinates).
+    fn mesh_node_mask(&mut self, r: &crate::model::Region) -> Result<Vec<bool>> {
         self.swap_mesh_coordinates();
         let m = self.part.node_mask(&self.sel, r);
         self.swap_mesh_coordinates();
         m
     }
 
-    /// The sum of the grid-point forces of the last step in a range (at
-    /// held grid points the reactions).
-    pub(crate) fn script_force(&mut self, r: &crate::model::Range) -> Result<[f64; 3]> {
+    /// The sum of the node forces of the last step in a region (at
+    /// held nodes the reactions).
+    pub(crate) fn script_force(&mut self, r: &crate::model::Region) -> Result<[f64; 3]> {
         let mask = self.mesh_node_mask(r)?;
         let f = self.dev.get_forces()?;
         let mut sum = [0.0; 3];
@@ -1815,17 +1815,17 @@ impl<'c> Simulation<'c> {
         Ok(sum)
     }
 
-    /// The mean stress of the non-null zones in a range.
-    pub(crate) fn script_stress(&mut self, r: &crate::model::Range) -> Result<[f64; 6]> {
+    /// The mean stress of the non-empty cells in a region.
+    pub(crate) fn script_stress(&mut self, r: &crate::model::Region) -> Result<[f64; 6]> {
         self.swap_mesh_coordinates();
-        let masks = self.part.zone_masks(&self.sel, r);
+        let masks = self.part.cell_masks(&self.sel, r);
         self.swap_mesh_coordinates();
         let (local, _) = masks?;
         let state = self.dev_get_state()?;
         let mut v = [0.0; 7];
         for (l, on) in local.into_iter().enumerate() {
             if on && self.zmat[l] != 0 {
-                let s = crate::output::zone_stress(self, &state, l);
+                let s = crate::output::cell_stress(self, &state, l);
                 for c in 0..6 {
                     v[c] += s[c];
                 }
@@ -1833,7 +1833,7 @@ impl<'c> Simulation<'c> {
             }
         }
         self.comm.sum(&mut v);
-        anyhow::ensure!(v[6] > 0.0, "the range holds no zones");
+        anyhow::ensure!(v[6] > 0.0, "the region holds no cells");
         Ok([0, 1, 2, 3, 4, 5].map(|c| v[c] / v[6]))
     }
 
@@ -1845,8 +1845,8 @@ impl<'c> Simulation<'c> {
     }
 
     fn apply_script_action(&mut self, a: &ScriptAction) -> Result<()> {
-        let (ScriptAction::Fix { range, .. } | ScriptAction::Free { range, .. } | ScriptAction::Pressure { range, .. }) = a;
-        let r: crate::model::Range = serde_json::from_value(range.clone()).context("range")?;
+        let (ScriptAction::Fix { region, .. } | ScriptAction::Free { region, .. } | ScriptAction::Pressure { region, .. }) = a;
+        let r: crate::model::Region = serde_json::from_value(region.clone()).context("region")?;
         let mask = self.mesh_node_mask(&r)?;
         match a {
             ScriptAction::Fix { dof, velocity: v, .. } => self.script_fix(&mask, dof_mask(dof)?, *v),
@@ -1855,7 +1855,7 @@ impl<'c> Simulation<'c> {
         }
     }
 
-    /// Fix components of the grid points of a mask at a velocity (from now
+    /// Fix components of the nodes of a mask at a velocity (from now
     /// on, as a stage's `fix`).
     fn script_fix(&mut self, mask: &[bool], bits: i32, v: [f64; 3]) -> Result<()> {
         let mut data = self.ls.as_mut().and_then(|ls| ls.data.as_mut());
@@ -1892,7 +1892,7 @@ impl<'c> Simulation<'c> {
         Ok(())
     }
 
-    /// Release components of the grid points of a mask.
+    /// Release components of the nodes of a mask.
     fn script_free(&mut self, mask: &[bool], bits: i32) -> Result<()> {
         let mut data = self.ls.as_mut().and_then(|ls| ls.data.as_mut());
         for (n, &on) in mask.iter().enumerate() {
@@ -1909,7 +1909,7 @@ impl<'c> Simulation<'c> {
         Ok(())
     }
 
-    /// Set the pressure on the boundary faces of a mask's grid points (as a
+    /// Set the pressure on the boundary faces of a mask's nodes (as a
     /// stage's `pressure`).
     fn script_pressure(&mut self, mask: &[bool], value: f64) -> Result<()> {
         for f in self.boundary_faces() {
@@ -1965,7 +1965,7 @@ impl<'c> Simulation<'c> {
         }
     }
 
-    /// Set the grid's coordinates (on every rank at once: the ghost zones'
+    /// Set the grid's coordinates (on every rank at once: the ghost cells'
     /// corners come from their ranks).
     fn set_grid(&mut self, pos: Vec<f64>) -> Result<()> {
         if self.ref_pos.is_none() {
@@ -2007,8 +2007,8 @@ impl<'c> Simulation<'c> {
     }
 
     /// The ghost-coordinate exchange: a neighbor holds as ghosts the local
-    /// zones at the grid points shared with it. Checked against the
-    /// neighbors' ghost zones.
+    /// cells at the nodes shared with it. Checked against the
+    /// neighbors' ghost cells.
     fn make_ghost_plan(&mut self) -> Result<GhostPlan> {
         let part = &self.part;
         let mut mark = vec![usize::MAX; part.node_count()];
@@ -2023,10 +2023,10 @@ impl<'c> Simulation<'c> {
             for &n in &nb.nodes {
                 mark[n as usize] = i;
             }
-            for z in 0..part.zone_count() {
-                if part.zone_nodes(z).iter().any(|&n| mark[n as usize] == i) {
+            for z in 0..part.cell_count() {
+                if part.cell_nodes(z).iter().any(|&n| mark[n as usize] == i) {
                     plan.send.push(z);
-                    sgid.push(part.zone_gid[z] as f64);
+                    sgid.push(part.cell_gid[z] as f64);
                 }
             }
             plan.send_off.push(24 * plan.send.len());
@@ -2037,7 +2037,7 @@ impl<'c> Simulation<'c> {
         }
         anyhow::ensure!(
             plan.recv.len() == part.ghost_gid.len(),
-            "rank {}: ghost zones of ranks that share no grid point",
+            "rank {}: ghost cells of ranks that share no node",
             part.rank
         );
         let counts: Vec<f64> = soff.windows(2).map(|w| (w[1] - w[0]) as f64).collect();
@@ -2047,17 +2047,17 @@ impl<'c> Simulation<'c> {
         let same = theirs.iter().zip(roff.windows(2)).all(|(&t, w)| t as usize == w[1] - w[0]);
         let mut bad = [if same { 0.0 } else { 1.0 }];
         self.comm.sum(&mut bad);
-        anyhow::ensure!(bad[0] == 0.0, "the ranks disagree on their ghost zones");
+        anyhow::ensure!(bad[0] == 0.0, "the ranks disagree on their ghost cells");
         let mut gids = vec![0.0; plan.recv.len()];
         self.comm.exchange(&self.xranks, &soff, &sgid, &roff, &mut gids);
         bad[0] = plan.recv.iter().zip(&gids).any(|(&g, &id)| part.ghost_gid[g] as f64 != id) as u8 as f64;
         self.comm.sum(&mut bad);
-        anyhow::ensure!(bad[0] == 0.0, "the ranks disagree on their ghost zones");
+        anyhow::ensure!(bad[0] == 0.0, "the ranks disagree on their ghost cells");
         Ok(plan)
     }
 
-    /// Totals at grid points of per-corner values (3 per corner in the
-    /// zone-force layout), in global zone order (see `Assembly`).
+    /// Totals at nodes of per-corner values (3 per corner in the
+    /// cell-force layout), in global cell order (see `Assembly`).
     fn totals(&mut self, corner: &[f64]) -> Vec<f64> {
         if !self.xranks.is_empty() {
             self.asm.pack(corner, &mut self.sendbuf);
@@ -2077,12 +2077,12 @@ impl<'c> Simulation<'c> {
     fn flow_data(&mut self, mode: FlowMode, state: &State) -> Result<(FlowData, f64)> {
         let steady = mode == FlowMode::Steady;
         let sub = &self.part;
-        let (nz, nn) = (sub.zone_count(), sub.node_count());
+        let (nz, nn) = (sub.cell_count(), sub.node_count());
         let w = self.model.settings.gravity.map(|g| self.model.water_density() * g);
         let mut zq = vec![0.0; ZF_STRIDE * nz];
         if nz > 0 {
             unsafe {
-                device::ffi::vt_zone_fluid(
+                device::ffi::vt_cell_fluid(
                     0,
                     nz as i32,
                     sub.ztype.as_ptr(),
@@ -2099,13 +2099,13 @@ impl<'c> Simulation<'c> {
         }
         let tot = self.totals(&zq);
         let (fa, fb, dt) = if steady {
-            // Local pseudo time steps: the pore pressure of a saturated grid
-            // point moves by its net inflow over its conductance (Jacobi),
+            // Local pseudo time steps: the pore pressure of a saturated
+            // node moves by its net inflow over its conductance (Jacobi),
             // and the saturation of an unsaturated one by its net inflow over
             // its pore volume times a modulus scale. That scale is twice the
-            // pressure the weight of the water drives across the grid
-            // point's zones (or, without gravity, the largest pore pressure):
-            // the most that keeps drainage of a grid point stable.
+            // pressure the weight of the water drives across the
+            // node's cells (or, without gravity, the largest pore pressure):
+            // the most that keeps drainage of a node stable.
             let pmax = state.pp.iter().fold(1.0f64, |a, p| a.max(p.abs()));
             let mut v = [-pmax];
             self.comm.min(&mut v);
@@ -2125,7 +2125,7 @@ impl<'c> Simulation<'c> {
             // modulus, and the largest stable time step of the model. (In
             // consolidation the skeleton's storage adds to it for smooth
             // pore pressures, but not for pore pressures alternating between
-            // neighboring grid points, which leave the zones' mean pore
+            // neighboring nodes, which leave the cells' mean pore
             // pressures unchanged; only the flow damps those.)
             let modulus = self.model.water_bulk();
             let mut dt = f64::INFINITY;
@@ -2165,10 +2165,10 @@ impl<'c> Simulation<'c> {
             let mut zr = vec![0.0; ZF_STRIDE * nz];
             for f in self.boundary_faces() {
                 let Some(&r) = self.face_recharge.get(&f.key) else { continue };
-                let corners = self.part.zone_nodes(f.zone);
+                let corners = self.part.cell_nodes(f.cell);
                 for (&n, na) in f.nodes.iter().zip(&f.node_area) {
                     let c = corners.iter().position(|&m| m as u32 == n).unwrap();
-                    zr[ZF_STRIDE * f.zone + 4 * c] += r * (na[0] * na[0] + na[1] * na[1] + na[2] * na[2]).sqrt();
+                    zr[ZF_STRIDE * f.cell + 4 * c] += r * (na[0] * na[0] + na[1] * na[1] + na[2] * na[2]).sqrt();
                 }
             }
             let tr = self.totals(&zr);
@@ -2203,18 +2203,18 @@ impl<'c> Simulation<'c> {
         Ok((data, dt))
     }
 
-    /// The retention curve of each local grid point and its smallest
+    /// The retention curve of each local node and its smallest
     /// effective saturation: that of the first material (in the model's
-    /// order) with one among the zones around it, local or ghost, so that
-    /// every rank holding the grid point gives it the same.
+    /// order) with one among the cells around it, local or ghost, so that
+    /// every rank holding the node gives it the same.
     fn node_retention(&self) -> Vec<Option<(crate::model::Retention, f64)>> {
         let sub = &self.part;
         let nn = sub.node_count();
         let has = |m: i32| m > 0 && self.model.material[m as usize - 1].retention.is_some();
         let mut first = vec![i32::MAX; nn];
-        for l in 0..sub.zone_count() {
+        for l in 0..sub.cell_count() {
             if has(self.zmat[l]) {
-                for &n in sub.zone_nodes(l) {
+                for &n in sub.cell_nodes(l) {
                     first[n as usize] = first[n as usize].min(self.zmat[l]);
                 }
             }
@@ -2240,8 +2240,8 @@ impl<'c> Simulation<'c> {
     /// thermal pressurization when `undrained`.
     fn thermal_data(&mut self, steady: bool, undrained: bool) -> Result<(ThermalData, f64)> {
         let sub = &self.part;
-        let (nz, nn) = (sub.zone_count(), sub.node_count());
-        let zh = device::zone_heat_capacity(sub, &sub.pos, &self.zmat, &self.mats);
+        let (nz, nn) = (sub.cell_count(), sub.node_count());
+        let zh = device::cell_heat_capacity(sub, &sub.pos, &self.zmat, &self.mats);
         // Applied heat per corner: sources (power per unit volume times the
         // corner's volume) and fluxes, then convection coefficient times
         // area and that times the ambient temperature.
@@ -2259,11 +2259,11 @@ impl<'c> Simulation<'c> {
                 if flux.is_none() && conv.is_none() {
                     continue;
                 }
-                let corners = self.part.zone_nodes(f.zone);
+                let corners = self.part.cell_nodes(f.cell);
                 for (&n, na) in f.nodes.iter().zip(&f.node_area) {
                     let c = corners.iter().position(|&m| m as u32 == n).unwrap();
                     let a = (na[0] * na[0] + na[1] * na[1] + na[2] * na[2]).sqrt();
-                    let o = ZF_STRIDE * f.zone + 4 * c;
+                    let o = ZF_STRIDE * f.cell + 4 * c;
                     if let Some(q) = flux {
                         zq[o] += q * a;
                     }
@@ -2370,7 +2370,7 @@ impl<'c> Simulation<'c> {
         }
         let conducting = data.ta.iter().filter(|&&a| a > 0.0).count();
         if !dt.is_finite() || dt <= 0.0 || self.global_count(conducting) == 0.0 {
-            bail!("stage \"{name}\": no grid point conducts heat");
+            bail!("stage \"{name}\": no node conducts heat");
         }
         let limit = match t.time {
             Some(time) => {
@@ -2462,9 +2462,9 @@ impl<'c> Simulation<'c> {
 
     /// Dynamic data of stage k on top of the static stage data `data`
     /// (whose state the device holds, at rest): real masses, the time step,
-    /// quiet boundaries holding the static reactions of the grid points they
+    /// absorbing boundaries holding the static reactions of the nodes they
     /// free, and the loads that follow motions. Returns the stable time step
-    /// and those reactions (3 per grid point).
+    /// and those reactions (3 per node).
     fn dynamic_data(
         &mut self,
         k: usize,
@@ -2474,16 +2474,16 @@ impl<'c> Simulation<'c> {
     ) -> Result<(DynamicData, f64, Vec<f64>)> {
         let spec = self.model.stage[k].clone();
         let sub = &self.part;
-        let (nz, nn) = (sub.zone_count(), sub.node_count());
+        let (nz, nn) = (sub.cell_count(), sub.node_count());
         let water = self.model.has_water();
         let rho_w = self.model.water_density();
-        // Undrained: the pore water stiffens the zones by Kw / n.
+        // Undrained: the pore water stiffens the cells by Kw / n.
         let kw = if spec.undrained && water { self.model.water_bulk() } else { 0.0 };
-        // Density at each zone corner (as for the weights).
+        // Density at each cell corner (as for the weights).
         let mut crho = vec![0.0; 8 * nz];
         for z in 0..nz {
             let row = &self.mats[data.zmat[z] as usize * MAT_STRIDE..][..MAT_STRIDE];
-            for (c, &n) in sub.zone_nodes(z).iter().enumerate() {
+            for (c, &n) in sub.cell_nodes(z).iter().enumerate() {
                 let mut rho = row[device::MAT_DENSITY];
                 if water && data.zmat[z] != 0 {
                     rho += row[device::MAT_POROSITY] * sat[n as usize] * rho_w;
@@ -2495,12 +2495,12 @@ impl<'c> Simulation<'c> {
         // weights (and of the mesh's volumes).
         let zs = if self.large { Some(self.dev.stress_norms()?) } else { None };
         let sub = &self.part;
-        let zr = device::zone_mass(sub, &sub.pos, &data.zmat, &self.mats, 1.0, kw, zs.as_deref());
-        let zv = self.ref_pos.as_ref().map(|p| device::zone_mass(sub, p, &data.zmat, &self.mats, 1.0, 0.0, None));
+        let zr = device::cell_mass(sub, &sub.pos, &data.zmat, &self.mats, 1.0, kw, zs.as_deref());
+        let zv = self.ref_pos.as_ref().map(|p| device::cell_mass(sub, p, &data.zmat, &self.mats, 1.0, 0.0, None));
         let vols = zv.as_ref().unwrap_or(&zr);
         let mut zm = vec![0.0; ZF_STRIDE * nz];
         for z in 0..nz {
-            for c in 0..sub.zone_nodes(z).len() {
+            for c in 0..sub.cell_nodes(z).len() {
                 let m = crho[8 * z + c] * vols[ZF_STRIDE * z + 4 * c + 3];
                 zm[ZF_STRIDE * z + 4 * c..ZF_STRIDE * z + 4 * c + 3].fill(m);
             }
@@ -2540,17 +2540,17 @@ impl<'c> Simulation<'c> {
             }
             None => 0.9 * stable,
         };
-        // Free field: the sides' faces (all grid points in a range), and the
-        // levels of the column: the elevations of their grid points over all
+        // Free field: the sides' faces (all nodes in a region), and the
+        // levels of the column: the elevations of their nodes over all
         // ranks, at least the thickness apart that is stable at this time
-        // step. Grid points at the lowest level also belong to the base, and
+        // step. Nodes at the lowest level also belong to the base, and
         // keep its fixities.
-        let any_boundary = !spec.quiet.is_empty() || !spec.free_field.is_empty();
+        let any_boundary = !spec.absorbing.is_empty() || !spec.free_field.is_empty();
         let faces = if any_boundary { self.boundary_faces() } else { Vec::new() };
         let mut ff_masks = Vec::new();
         for f in &spec.free_field {
             self.swap_mesh_coordinates();
-            let mask = self.part.node_mask(&self.sel, &f.range);
+            let mask = self.part.node_mask(&self.sel, &f.region);
             self.swap_mesh_coordinates();
             ff_masks.push(mask?);
         }
@@ -2582,12 +2582,12 @@ impl<'c> Simulation<'c> {
                 levels.push(v[0]);
                 last = v[0];
             }
-            // The fastest compression wave of the sides' zones, and the
-            // thinnest column zone stable at the time step (with
+            // The fastest compression wave of the sides' cells, and the
+            // thinnest column cell stable at the time step (with
             // stiffness-proportional damping).
             let mut cmax = 0.0f64;
             for (f, _) in faces.iter().zip(&ff_face).filter(|p| *p.1) {
-                let row = &self.mats[data.zmat[f.zone] as usize * MAT_STRIDE..][..MAT_STRIDE];
+                let row = &self.mats[data.zmat[f.cell] as usize * MAT_STRIDE..][..MAT_STRIDE];
                 let wn = if kw > 0.0 && water { kw / row[device::MAT_POROSITY] } else { 0.0 };
                 let m = row[device::MAT_BULK] + 4.0 * row[device::MAT_SHEAR] / 3.0 + wn;
                 cmax = cmax.max((m / row[device::MAT_DENSITY]).sqrt());
@@ -2618,30 +2618,30 @@ impl<'c> Simulation<'c> {
             levels = kept;
         }
         let z0 = levels.first().copied().unwrap_or(f64::NEG_INFINITY);
-        // Quiet boundaries (and the dashpots of the free field): the
-        // dashpot matrices of the grid points, each face's share a with
+        // Absorbing boundaries (and the dashpots of the free field): the
+        // dashpot matrices of the nodes, each face's share a with
         // normal n adding normal impedance a n n^T and shear impedance
-        // a (I - n n^T), apart for the quiet faces and the free field's.
+        // a (I - n n^T), apart for the absorbing faces and the free field's.
         let ff = !spec.free_field.is_empty();
         let mut qd = vec![0.0; 6 * nn];
         let mut qin = vec![0.0; 3 * nn];
         let mut qmot = vec![-1; nn];
-        let mut quiet_node = vec![false; nn];
+        let mut absorbing_node = vec![false; nn];
         // (The input velocities, for the free-field column's base.)
         let mut qvel = Vec::new();
         let (mut ffa, mut ffd) = if ff { (vec![0.0; 3 * nn], vec![0.0; 6 * nn]) } else { (vec![0.0; 3], vec![0.0; 6]) };
-        let mut on_quiet = vec![false; nn];
-        // The components each grid point's quiet boundaries free.
+        let mut on_absorbing = vec![false; nn];
+        // The components each node's absorbing boundaries free.
         let mut qfree = vec![0i32; nn];
         if any_boundary {
-            // Per zone corner: diagonal and off-diagonal dashpot entries of
-            // the quiet faces, and of the free field's with its area vectors.
+            // Per cell corner: diagonal and off-diagonal dashpot entries of
+            // the absorbing faces, and of the free field's with its area vectors.
             let zero = || vec![0.0; ZF_STRIDE * nz];
             let (mut q1, mut q2, mut f1, mut f2, mut fa) = (zero(), zero(), zero(), zero(), zero());
             let mut masks = Vec::new();
-            for q in &spec.quiet {
+            for q in &spec.absorbing {
                 self.swap_mesh_coordinates();
-                let mask = self.part.node_mask(&self.sel, &q.range);
+                let mask = self.part.node_mask(&self.sel, &q.region);
                 self.swap_mesh_coordinates();
                 let mask = mask?;
                 let motion = q.motion.as_ref().and_then(|m| self.model.motion_index(m)).map_or(-1, |i| i as i32);
@@ -2672,25 +2672,25 @@ impl<'c> Simulation<'c> {
                     if !f.nodes.iter().all(|&n| mask[n as usize]) {
                         continue;
                     }
-                    let row = &self.mats[data.zmat[f.zone] as usize * MAT_STRIDE..][..MAT_STRIDE];
+                    let row = &self.mats[data.zmat[f.cell] as usize * MAT_STRIDE..][..MAT_STRIDE];
                     let (kb, g) = (row[device::MAT_BULK], row[device::MAT_SHEAR]);
-                    let corners = self.part.zone_nodes(f.zone);
+                    let corners = self.part.cell_nodes(f.cell);
                     for (&n, na) in f.nodes.iter().zip(&f.node_area) {
                         let c = corners.iter().position(|&m| m as u32 == n).unwrap();
                         let a = (na[0] * na[0] + na[1] * na[1] + na[2] * na[2]).sqrt();
                         if a == 0.0 {
                             continue;
                         }
-                        let rho = crho[8 * f.zone + c];
+                        let rho = crho[8 * f.cell + c];
                         // Saturated pores carry the undrained bulk modulus.
-                        let kb = if kw > 0.0 && water && data.zmat[f.zone] != 0 && sat[n as usize] >= 1.0 {
+                        let kb = if kw > 0.0 && water && data.zmat[f.cell] != 0 && sat[n as usize] >= 1.0 {
                             kb + kw / row[device::MAT_POROSITY]
                         } else {
                             kb
                         };
                         let (zp, zs) = ((rho * (kb + 4.0 * g / 3.0)).sqrt(), (rho * g).sqrt());
                         let k = (zp - zs) / a;
-                        let o = ZF_STRIDE * f.zone + 4 * c;
+                        let o = ZF_STRIDE * f.cell + 4 * c;
                         for x in 0..3 {
                             d1[o + x] += zs * a + k * na[x] * na[x];
                             d2[o + x] += k * na[x] * na[(x + 1) % 3];
@@ -2722,8 +2722,8 @@ impl<'c> Simulation<'c> {
             }
             for n in 0..nn {
                 let d = &dq[6 * n..6 * n + 6];
-                on_quiet[n] = d[0] + d[1] + d[2] > 0.0;
-                // The input enters as twice the quiet dashpots times its
+                on_absorbing[n] = d[0] + d[1] + d[2] > 0.0;
+                // The input enters as twice the absorbing dashpots times its
                 // velocity.
                 let mut f = [0.0; 3];
                 device::sym_mul(d, &qin[3 * n..3 * n + 3], &mut f);
@@ -2733,10 +2733,10 @@ impl<'c> Simulation<'c> {
                 for c in 0..6 {
                     qd[6 * n + c] = d[c] + if ff { ffd[6 * n + c] } else { 0.0 };
                 }
-                quiet_node[n] = qd[6 * n] + qd[6 * n + 1] + qd[6 * n + 2] > 0.0;
+                absorbing_node[n] = qd[6 * n] + qd[6 * n + 1] + qd[6 * n + 2] > 0.0;
             }
         }
-        // Pressures that follow a motion, and the motion of each grid point
+        // Pressures that follow a motion, and the motion of each node
         // (from the count, sum and sum of squares of motion + 1 over the
         // faces at it, so every rank agrees and different motions show).
         let mut fdyn = vec![0.0; 3 * nn];
@@ -2747,10 +2747,10 @@ impl<'c> Simulation<'c> {
             let (mut zf, mut zc) = (vec![0.0; ZF_STRIDE * nz], vec![0.0; ZF_STRIDE * nz]);
             for f in self.boundary_faces() {
                 if let Some(&(p, Some(m))) = self.face_pressure.get(&f.key) {
-                    let corners = self.part.zone_nodes(f.zone);
+                    let corners = self.part.cell_nodes(f.cell);
                     for (&n, na) in f.nodes.iter().zip(&f.node_area) {
                         let c = corners.iter().position(|&x| x as u32 == n).unwrap();
-                        let o = ZF_STRIDE * f.zone + 4 * c;
+                        let o = ZF_STRIDE * f.cell + 4 * c;
                         for x in 0..3 {
                             zf[o + x] -= p * na[x];
                         }
@@ -2769,17 +2769,17 @@ impl<'c> Simulation<'c> {
                     let id = sum / c;
                     anyhow::ensure!(
                         (sq - c * id * id).abs() < 1e-9 * sq,
-                        "stage \"{}\": pressures with different motions meet at a grid point",
+                        "stage \"{}\": pressures with different motions meet at a node",
                         spec.name
                     );
                     fmot[n] = id.round() as i32 - 1;
                 }
             }
         }
-        // The static reactions of the grid points the quiet boundaries free
+        // The static reactions of the nodes the absorbing boundaries free
         // (on all ranks: the force sums exchange with neighbors).
         let mut reaction = vec![0.0; 3 * nn];
-        if self.global_count(quiet_node.iter().filter(|&&q| q).count()) > 0.0 {
+        if self.global_count(absorbing_node.iter().filter(|&&q| q).count()) > 0.0 {
             self.dev_set_stage(data)?;
             self.dev.compute_forces()?;
             if !self.xranks.is_empty() {
@@ -2790,7 +2790,7 @@ impl<'c> Simulation<'c> {
             self.dev.interface_forces()?;
             let f = self.dev.get_forces()?;
             for n in 0..nn {
-                if quiet_node[n] {
+                if absorbing_node[n] {
                     for a in 0..3 {
                         if data.fix[n] & qfree[n] & (1 << a) != 0 {
                             data.fext[3 * n + a] -= f[4 * n + a];
@@ -2811,18 +2811,18 @@ impl<'c> Simulation<'c> {
         if !spec.free_field.is_empty() {
             let l = levels.len();
             let mid: Vec<f64> = (0..l - 1).map(|j| 0.5 * (levels[j] + levels[j + 1])).collect();
-            // Each column zone takes the properties of the sides' zone nearest
+            // Each column cell takes the properties of the sides' cell nearest
             // its middle (the smallest global index among equals).
-            let mut zones: Vec<usize> = faces.iter().zip(&ff_face).filter(|p| *p.1).map(|(f, _)| f.zone).collect();
-            zones.sort_unstable();
-            zones.dedup();
+            let mut cells: Vec<usize> = faces.iter().zip(&ff_face).filter(|p| *p.1).map(|(f, _)| f.cell).collect();
+            cells.sort_unstable();
+            cells.dedup();
             let sub = &self.part;
             let zc = |z: usize| {
-                let c = sub.zone_nodes(z);
+                let c = sub.cell_nodes(z);
                 c.iter().map(|&n| sub.pos[3 * n as usize + 2]).sum::<f64>() / c.len() as f64
             };
             let mut best = vec![f64::INFINITY; l - 1];
-            for &z in &zones {
+            for &z in &cells {
                 let c = zc(z);
                 for j in 0..l - 1 {
                     best[j] = best[j].min((c - mid[j]).abs());
@@ -2830,21 +2830,21 @@ impl<'c> Simulation<'c> {
             }
             self.comm.min(&mut best);
             let mut gid = vec![f64::INFINITY; l - 1];
-            for &z in &zones {
+            for &z in &cells {
                 let c = zc(z);
                 for j in 0..l - 1 {
                     if (c - mid[j]).abs() == best[j] {
-                        gid[j] = gid[j].min(sub.zone_gid[z] as f64);
+                        gid[j] = gid[j].min(sub.cell_gid[z] as f64);
                     }
                 }
             }
             self.comm.min(&mut gid);
             let mut pv = vec![0.0; 4 * (l - 1)];
-            for &z in &zones {
+            for &z in &cells {
                 for j in 0..l - 1 {
-                    if sub.zone_gid[z] as f64 == gid[j] {
+                    if sub.cell_gid[z] as f64 == gid[j] {
                         let row = &self.mats[data.zmat[z] as usize * MAT_STRIDE..][..MAT_STRIDE];
-                        let corners = sub.zone_nodes(z);
+                        let corners = sub.cell_nodes(z);
                         let s: Vec<f64> = corners.iter().map(|&n| sat[n as usize]).collect();
                         let n = row[device::MAT_POROSITY];
                         let mut rho = row[device::MAT_DENSITY];
@@ -2862,7 +2862,7 @@ impl<'c> Simulation<'c> {
             self.comm.sum(&mut pv);
             let props: Vec<[f64; 4]> = pv.chunks(4).map(|c| [c[0], c[1], c[2], c[3]]).collect();
             // The column's base follows the base of the grid: the condition
-            // of its grid point at the lowest level with the smallest global
+            // of its node at the lowest level with the smallest global
             // index (taken from the lowest rank holding it on a side).
             let base_nodes: Vec<usize> = faces
                 .iter()
@@ -2881,7 +2881,7 @@ impl<'c> Simulation<'c> {
                 for a in 0..3 {
                     let (kind, v, m) = if data.fix[n] & (1 << a) != 0 {
                         (1.0, self.vfix[3 * n + a], vmot[n])
-                    } else if on_quiet[n] {
+                    } else if on_absorbing[n] {
                         (2.0, qvel[3 * n + a], qmot[n])
                     } else {
                         (0.0, 0.0, -1)
@@ -2897,11 +2897,11 @@ impl<'c> Simulation<'c> {
                 let (v, m) = (bv[3 * a + 1], bv[3 * a + 2] as i32);
                 match bv[3 * a] as i32 {
                     1 => ColumnBase::Fixed(v, m),
-                    2 => ColumnBase::Quiet(if a == 2 { zp } else { zs }, v, m),
+                    2 => ColumnBase::Absorbing(if a == 2 { zp } else { zs }, v, m),
                     _ => ColumnBase::Free,
                 }
             });
-            // Each side grid point between two levels.
+            // Each side node between two levels.
             for n in 0..nn {
                 if ffd[6 * n] + ffd[6 * n + 1] + ffd[6 * n + 2] == 0.0 {
                     continue;
@@ -3166,7 +3166,7 @@ impl<'c> Simulation<'c> {
         })
     }
 
-    /// Water entering and leaving the model at the held grid points (fixed
+    /// Water entering and leaving the model at the held nodes (fixed
     /// pore pressures, and seepage faces where water leaves) at the current
     /// pore pressures.
     fn held_flows(&mut self) -> Result<[f64; 2]> {
@@ -3219,7 +3219,7 @@ impl<'c> Simulation<'c> {
         let (mut data, mut dt) = self.flow_data(mode, &state)?;
         drop(state);
         if !dt.is_finite() || dt <= 0.0 {
-            bail!("stage \"{name}\": no grid point takes part in the flow");
+            bail!("stage \"{name}\": no node takes part in the flow");
         }
         let limit = match f.time {
             Some(t) => {
@@ -3320,7 +3320,7 @@ impl<'c> Simulation<'c> {
         let (mut data, dt0) = self.flow_data(FlowMode::Transient, &state)?;
         drop(state);
         if !dt0.is_finite() || dt0 <= 0.0 {
-            bail!("stage \"{name}\": no grid point takes part in the flow");
+            bail!("stage \"{name}\": no node takes part in the flow");
         }
         let n = (c.time / dt0).ceil().max(1.0);
         let dt = c.time / n;
@@ -3477,8 +3477,8 @@ impl<'c> Simulation<'c> {
 
     /// The ratio of the device's sums (of forces, or after a flow or heat
     /// step of flows), with the structures' sums of a mechanical step.
-    /// The flow ratio: net flow over gross flow plus `scale` at the grid
-    /// points.
+    /// The flow ratio: net flow over gross flow plus `scale` at the
+    /// nodes.
     fn flow_ratio(&mut self, scale: f64) -> Result<f64> {
         let (u, a) = self.dev.ratio_sums()?;
         let mut v = [u, a];
@@ -3748,7 +3748,7 @@ impl<'c> Simulation<'c> {
                 resume_steps = 0;
             }
             // Heat conduction first likewise (its temperatures strain the
-            // zones in the mechanical steps).
+            // cells in the mechanical steps).
             let mut thermal = None;
             if (resume_steps == 0 || resume_flow)
                 && let Some(t) = &spec.thermal
@@ -3882,7 +3882,7 @@ impl<'c> Simulation<'c> {
                         "  interface \"{}\": {} {}, {} slipping, {} open",
                         i.name,
                         i.pairs,
-                        if large { "contact points" } else { "grid-point pairs" },
+                        if large { "contact points" } else { "node pairs" },
                         i.slipping,
                         i.open
                     );

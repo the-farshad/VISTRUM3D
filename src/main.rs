@@ -54,8 +54,8 @@ enum Cmd {
     /// Read a model and its mesh and print a summary, without solving.
     Check { model: PathBuf },
     /// Write the model as it is after the changes of its stages, without
-    /// solving: zone groups, materials, initial stresses, fixities and
-    /// pressures, and the zones and grid points of a range. Prints a JSON
+    /// solving: cell groups, materials, initial stresses, fixities and
+    /// pressures, and the cells and nodes of a region. Prints a JSON
     /// summary.
     Preview {
         model: PathBuf,
@@ -63,9 +63,9 @@ enum Cmd {
         /// its groups; default: all).
         #[arg(long)]
         stage: Option<usize>,
-        /// A range to show, as JSON (for example '{"z": [0.0, 0.0]}').
+        /// A region to show, as JSON (for example '{"z": [0.0, 0.0]}').
         #[arg(long)]
-        range: Option<String>,
+        region: Option<String>,
         /// Read the model from standard input (MODEL is still the file
         /// relative paths start from).
         #[arg(long)]
@@ -191,9 +191,9 @@ fn run() -> Result<ExitCode> {
                 }
                 if comm.rank() == 0 && !quiet {
                     println!(
-                        "VISTRUM3D {}: {} zones, {} grid points, {} rank(s); rank 0 on {}",
+                        "VISTRUM3D {}: {} cells, {} nodes, {} rank(s); rank 0 on {}",
                         env!("CARGO_PKG_VERSION"),
-                        sim.part.global_zones,
+                        sim.part.global_cells,
                         sim.part.global_nodes,
                         comm.size(),
                         sim.device_name()
@@ -229,11 +229,11 @@ fn run() -> Result<ExitCode> {
         Cmd::Check { model } => {
             let m = Model::load(&model)?;
             m.check_mesh_spec()?;
-            // Rank 0 of a split into parts of about a million zones, so the
-            // check needs little memory for any brick size.
+            // Rank 0 of a split into parts of about a million cells, so the
+            // check needs little memory for any box size.
             let ranks = match &m.mesh {
-                MeshSpec::Brick { zones, .. } => {
-                    (zones.iter().product::<usize>()).div_ceil(1_000_000).max(1)
+                MeshSpec::Box { cells, .. } => {
+                    (cells.iter().product::<usize>()).div_ceil(1_000_000).max(1)
                 }
                 MeshSpec::Gmsh { .. } | MeshSpec::Extrusion { .. } => 1,
                 MeshSpec::Parts { dir } => {
@@ -254,14 +254,14 @@ fn run() -> Result<ExitCode> {
                 }
             );
             println!(
-                "zones: {}, grid points: {}",
-                part.global_zones, part.global_nodes
+                "cells: {}, nodes: {}",
+                part.global_cells, part.global_nodes
             );
             println!("bounds: {lo:?} to {hi:?}");
-            println!("zone groups: {}", part.group_names.join(", "));
+            println!("cell groups: {}", part.group_names.join(", "));
             if !part.node_sets.is_empty() {
                 let names: Vec<&str> = part.node_sets.keys().map(String::as_str).collect();
-                println!("grid-point sets: {}", names.join(", "));
+                println!("node sets: {}", names.join(", "));
             }
             println!(
                 "materials: {}",
@@ -309,7 +309,7 @@ fn run() -> Result<ExitCode> {
         Cmd::Preview {
             model,
             stage,
-            range,
+            region,
             stdin,
             output,
         } => {
@@ -327,7 +327,7 @@ fn run() -> Result<ExitCode> {
             anyhow::ensure!(stages <= m.stage.len(), "--stage must be 0 to {}", m.stage.len());
             let names: Vec<String> = m.stage.iter().map(|s| s.name.clone()).collect();
             let materials: Vec<String> =
-                std::iter::once("null".to_string()).chain(m.material.iter().map(|x| x.name.clone())).collect();
+                std::iter::once("none".to_string()).chain(m.material.iter().map(|x| x.name.clone())).collect();
             let opts = Options {
                 device: DeviceChoice::Cpu,
                 quiet: true,
@@ -335,11 +335,11 @@ fn run() -> Result<ExitCode> {
             };
             let mut sim = Simulation::new(m, &vistrum::comm::Serial, opts)?;
             let state = sim.preview(stages)?;
-            let selected = match range {
+            let selected = match region {
                 Some(r) => {
-                    let r: vistrum::model::Range =
-                        serde_json::from_str(&r).map_err(|e| anyhow::anyhow!("--range: {e}"))?;
-                    Some(sim.range_masks(&r)?)
+                    let r: vistrum::model::Region =
+                        serde_json::from_str(&r).map_err(|e| anyhow::anyhow!("--region: {e}"))?;
+                    Some(sim.region_masks(&r)?)
                 }
                 None => None,
             };
@@ -354,9 +354,9 @@ fn run() -> Result<ExitCode> {
                     "groups": sim.part.group_names,
                     "materials": materials,
                     "sets": sets,
-                    "zones": sim.part.zone_count(),
-                    "gridpoints": sim.part.node_count(),
-                    "selected_zones": selected.as_ref().map(|s| count(&s.0)),
+                    "cells": sim.part.cell_count(),
+                    "nodes": sim.part.node_count(),
+                    "selected_cells": selected.as_ref().map(|s| count(&s.0)),
                     "selected_points": selected.as_ref().map(|s| count(&s.1)),
                 })
             );
@@ -381,8 +381,8 @@ fn run() -> Result<ExitCode> {
                 serde_json::to_vec_pretty(&sp.info())?,
             )?;
             println!(
-                "{} zones, {} grid points in {ranks} parts: {}",
-                m.zone_count(),
+                "{} cells, {} nodes in {ranks} parts: {}",
+                m.cell_count(),
                 m.nodes.len(),
                 output.display()
             );

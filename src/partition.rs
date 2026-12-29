@@ -1,23 +1,23 @@
-//! Domain decomposition. Each rank holds a `Part`: its own zones, their grid
-//! points, and one layer of "ghost" zones of other ranks that touch those
-//! grid points, so no rank needs the whole mesh. Brick meshes are generated
+//! Domain decomposition. Each rank holds a `Part`: its own cells, their
+//! nodes, and one layer of "ghost" cells of other ranks that touch those
+//! nodes, so no rank needs the whole mesh. Box meshes are generated
 //! directly in parts; other meshes are split by recursive coordinate
 //! bisection, either in every rank after reading the mesh or once
 //! beforehand with `vistrum partition`, which writes one file per rank.
 
-use crate::mesh::{Mesh, ZoneType, face_node_areas};
-use crate::model::{GroupSpec, InterfaceSpec, MeshSpec, Model, Range, Selector};
+use crate::mesh::{Mesh, CellType, face_node_areas};
+use crate::model::{GroupSpec, InterfaceSpec, MeshSpec, Model, Region, Selector};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::path::Path;
 
-/// Zone-to-part map from recursive coordinate bisection of zone centroids.
+/// Cell-to-part map from recursive coordinate bisection of cell centroids.
 pub fn rcb(mesh: &Mesh, parts: usize) -> Vec<u32> {
-    let cents: Vec<[f64; 3]> = (0..mesh.zone_count()).map(|z| mesh.centroid(z)).collect();
-    let mut part = vec![0u32; mesh.zone_count()];
-    let mut ids: Vec<usize> = (0..mesh.zone_count()).collect();
+    let cents: Vec<[f64; 3]> = (0..mesh.cell_count()).map(|z| mesh.centroid(z)).collect();
+    let mut part = vec![0u32; mesh.cell_count()];
+    let mut ids: Vec<usize> = (0..mesh.cell_count()).collect();
     split(&cents, &mut ids, 0, parts, &mut part);
     part
 }
@@ -48,39 +48,39 @@ fn split(c: &[[f64; 3]], ids: &mut [usize], first: usize, parts: usize, out: &mu
     split(c, r, first + left_parts, parts - left_parts, out);
 }
 
-/// Grid points shared with one neighboring rank.
+/// Nodes shared with one neighboring rank.
 #[derive(Clone, Debug)]
 pub struct Neighbor {
     pub rank: usize,
-    /// Local grid-point indices, ordered by global index.
+    /// Local node indices, ordered by global index.
     pub nodes: Vec<i32>,
 }
 
-/// How the per-corner values of zones (forces, masses, loads) are totaled
-/// at grid points. Every rank adds the values at a grid point in the order
-/// of the global zone index, using the values of neighboring ranks' zones
-/// for shared grid points, so all copies of a grid point get bitwise the
+/// How the per-corner values of cells (forces, masses, loads) are totaled
+/// at nodes. Every rank adds the values at a node in the order
+/// of the global cell index, using the values of neighboring ranks' cells
+/// for shared nodes, so all copies of a node get bitwise the
 /// same total and results do not depend on the number of ranks.
 #[derive(Clone, Debug, Default)]
 pub struct Assembly {
-    /// Zone corners (local zone * 8 + corner) whose values are sent,
+    /// Cell corners (local cell * 8 + corner) whose values are sent,
     /// neighbor after neighbor.
     pub send: Vec<i64>,
     /// Entries for each neighbor in the send and receive buffers
     /// (4 values per entry): `send_off[i]..send_off[i + 1]`.
     pub send_off: Vec<usize>,
     pub recv_off: Vec<usize>,
-    /// Shared local grid points.
+    /// Shared local nodes.
     pub nodes: Vec<i32>,
-    /// Terms of each shared grid point: `src[off[i]..off[i + 1]]`.
+    /// Terms of each shared node: `src[off[i]..off[i + 1]]`.
     pub off: Vec<i32>,
-    /// In global zone order: >= 0 a local zone corner, < 0 the received
+    /// In global cell order: >= 0 a local cell corner, < 0 the received
     /// entry -(src + 1).
     pub src: Vec<i64>,
 }
 
 impl Assembly {
-    /// Copy the values of the sent zone corners (4 per corner in `corner`)
+    /// Copy the values of the sent cell corners (4 per corner in `corner`)
     /// into the send buffer.
     pub fn pack(&self, corner: &[f64], buf: &mut [f64]) {
         for (i, &c) in self.send.iter().enumerate() {
@@ -88,8 +88,8 @@ impl Assembly {
         }
     }
 
-    /// Totals at the grid points of `part` of the first `comps` of the 4
-    /// values per zone corner, with `recv` from the neighbors.
+    /// Totals at the nodes of `part` of the first `comps` of the 4
+    /// values per cell corner, with `recv` from the neighbors.
     pub fn assemble(&self, part: &Part, corner: &[f64], comps: usize, recv: &[f64]) -> Vec<f64> {
         let nn = part.node_count();
         let mut out = vec![0.0; comps * nn];
@@ -120,14 +120,14 @@ impl Assembly {
     }
 }
 
-/// A face on the boundary of the active zones, belonging to a local zone.
+/// A face on the boundary of the active cells, belonging to a local cell.
 #[derive(Clone, Debug)]
 pub struct Face {
-    /// Local zone.
-    pub zone: usize,
-    /// Local grid points.
+    /// Local cell.
+    pub cell: usize,
+    /// Local nodes.
     pub nodes: Vec<u32>,
-    /// Sorted global grid-point indices (identifies the face on every rank).
+    /// Sorted global node indices (identifies the face on every rank).
     pub key: Vec<u64>,
     /// Share of the outward area vector carried by each face node.
     pub node_area: Vec<[f64; 3]>,
@@ -138,72 +138,72 @@ pub struct Face {
 pub struct Part {
     pub rank: usize,
     pub size: usize,
-    /// Zones and grid points of the whole model.
-    pub global_zones: u64,
+    /// Cells and nodes of the whole model.
+    pub global_cells: u64,
     pub global_nodes: u64,
     /// Bounding box of the whole model.
     pub bounds: ([f64; 3], [f64; 3]),
     pub group_names: Vec<String>,
-    /// Global index of each local grid point (ascending).
+    /// Global index of each local node (ascending).
     pub node_gid: Vec<u64>,
     pub pos: Vec<f64>,
-    /// 1 if this rank owns the grid point (lowest rank touching it).
+    /// 1 if this rank owns the node (lowest rank touching it).
     pub owned: Vec<i32>,
-    /// Named grid-point sets: sorted local indices.
+    /// Named node sets: sorted local indices.
     pub node_sets: BTreeMap<String, Vec<u32>>,
-    /// Global index of each local zone (ascending).
-    pub zone_gid: Vec<u64>,
+    /// Global index of each local cell (ascending).
+    pub cell_gid: Vec<u64>,
     pub ztype: Vec<i32>,
-    /// 8 local grid-point indices per zone (unused slots repeat the first).
+    /// 8 local node indices per cell (unused slots repeat the first).
     pub znodes: Vec<i32>,
-    pub zone_group: Vec<u32>,
-    /// Grid point -> zone corners (zone * 8 + corner), compressed rows.
+    pub cell_group: Vec<u32>,
+    /// Node -> cell corners (cell * 8 + corner), compressed rows.
     pub off: Vec<i64>,
     pub adj: Vec<i64>,
     pub neighbors: Vec<Neighbor>,
-    /// Ghost zones: zones of other ranks that touch local grid points.
-    pub ghost_type: Vec<ZoneType>,
-    /// Global grid-point indices of each ghost zone (padded like `znodes`).
+    /// Ghost cells: cells of other ranks that touch local nodes.
+    pub ghost_type: Vec<CellType>,
+    /// Global node indices of each ghost cell (padded like `znodes`).
     pub ghost_nodes: Vec<[u64; 8]>,
     pub ghost_centroid: Vec<[f64; 3]>,
     pub ghost_group: Vec<u32>,
-    /// Global index and rank of each ghost zone.
+    /// Global index and rank of each ghost cell.
     pub ghost_gid: Vec<u64>,
     pub ghost_rank: Vec<u32>,
-    /// Corner positions of each ghost zone (padded like `ghost_nodes`).
+    /// Corner positions of each ghost cell (padded like `ghost_nodes`).
     pub ghost_pos: Vec<[[f64; 3]; 8]>,
-    /// Grid points separated along interfaces (see `separate`): the copies
-    /// of grid point g have global indices g + k * split_base (k = 1, 2,
+    /// Nodes separated along interfaces (see `separate`): the copies
+    /// of node g have global indices g + k * split_base (k = 1, 2,
     /// ...), so g % split_base identifies the original (0: no separation).
     pub split_base: u64,
-    /// Faces of the interfaces at local grid points, in the order of their
-    /// original grid points (sorted), and the pairs of grid-point copies.
+    /// Faces of the interfaces at local nodes, in the order of their
+    /// original nodes (sorted), and the pairs of node copies.
     pub iface: Vec<IFace>,
     pub ipairs: Vec<IPair>,
 }
 
-/// Zones (local, then ghosts after the local ones) with a face index.
-type FaceZones = Vec<(usize, usize)>;
+/// Cells (local, then ghosts after the local ones) with a face index.
+type FaceCells = Vec<(usize, usize)>;
 
-/// A face between two zones on an interface.
+/// A face between two cells on an interface.
 #[derive(Clone, Debug)]
 pub struct IFace {
     /// Interface index.
     pub iface: u32,
-    /// The zones on its two sides, lower global index first: local zone
-    /// (>= 0) or ghost zone -(g + 1).
-    pub zones: [i64; 2],
-    /// The face's corners in the first zone, in the zone's face order.
+    /// The cells on its two sides, lower global index first: local cell
+    /// (>= 0) or ghost cell -(g + 1).
+    pub cells: [i64; 2],
+    /// The face's corners in the first cell, in the cell's face order.
     pub corners: Vec<u8>,
-    /// Per face corner: the pair of grid-point copies there (-1 where the
+    /// Per face corner: the pair of node copies there (-1 where the
     /// sides stay joined, as at the edge of an interface inside the mesh),
-    /// and whether the first zone is on the pair's first side.
+    /// and whether the first cell is on the pair's first side.
     pub pair: Vec<i32>,
     pub first: Vec<bool>,
 }
 
-/// The copies of a grid point on two sides of an interface (local grid
-/// points, the first side's copy first).
+/// The copies of a node on two sides of an interface (local
+/// nodes, the first side's copy first).
 #[derive(Clone, Debug)]
 pub struct IPair {
     pub nodes: [u32; 2],
@@ -218,23 +218,23 @@ fn group_id(names: &[String], name: &str) -> Result<u32> {
         .map(|i| i as u32)
         .with_context(|| {
             format!(
-                "unknown zone group \"{name}\" (groups: {})",
+                "unknown cell group \"{name}\" (groups: {})",
                 names.join(", ")
             )
         })
 }
 
-fn zone_type_of(code: i32) -> ZoneType {
+fn cell_type_of(code: i32) -> CellType {
     match code {
-        0 => ZoneType::Hex,
-        1 => ZoneType::Tet,
-        2 => ZoneType::Wedge,
-        _ => ZoneType::Pyramid,
+        0 => CellType::Hex,
+        1 => CellType::Tet,
+        2 => CellType::Wedge,
+        _ => CellType::Pyramid,
     }
 }
 
 impl Part {
-    pub fn zone_count(&self) -> usize {
+    pub fn cell_count(&self) -> usize {
         self.ztype.len()
     }
 
@@ -242,23 +242,23 @@ impl Part {
         self.node_gid.len()
     }
 
-    pub fn zone_type(&self, lz: usize) -> ZoneType {
-        zone_type_of(self.ztype[lz])
+    pub fn cell_type(&self, lz: usize) -> CellType {
+        cell_type_of(self.ztype[lz])
     }
 
-    /// Local grid points of a local zone.
-    pub fn zone_nodes(&self, lz: usize) -> &[i32] {
-        &self.znodes[8 * lz..8 * lz + self.zone_type(lz).node_count()]
+    /// Local nodes of a local cell.
+    pub fn cell_nodes(&self, lz: usize) -> &[i32] {
+        &self.znodes[8 * lz..8 * lz + self.cell_type(lz).node_count()]
     }
 
     pub fn point(&self, n: usize) -> [f64; 3] {
         [self.pos[3 * n], self.pos[3 * n + 1], self.pos[3 * n + 2]]
     }
 
-    /// Centroid of a local zone (the same arithmetic as `Mesh::centroid`, so
-    /// every rank evaluates a range on a zone in the same way).
+    /// Centroid of a local cell (the same arithmetic as `Mesh::centroid`, so
+    /// every rank evaluates a region on a cell in the same way).
     pub fn centroid(&self, lz: usize) -> [f64; 3] {
-        let ids = self.zone_nodes(lz);
+        let ids = self.cell_nodes(lz);
         let mut c = [0.0; 3];
         for &n in ids {
             let p = self.point(n as usize);
@@ -269,12 +269,12 @@ impl Part {
         c.map(|v| v / ids.len() as f64)
     }
 
-    /// Local index of a global grid point, if it is local.
+    /// Local index of a global node, if it is local.
     pub fn local_node(&self, gid: u64) -> Option<usize> {
         self.node_gid.binary_search(&gid).ok()
     }
 
-    /// The assembly of zone-corner values at shared grid points (see
+    /// The assembly of cell-corner values at shared nodes (see
     /// `Assembly`).
     pub fn assembly(&self) -> Assembly {
         let mut a = Assembly {
@@ -290,7 +290,7 @@ impl Part {
             }
             a.send_off.push(a.send.len());
         }
-        // Ghost zones at each local grid point: (zone index, rank).
+        // Ghost cells at each local node: (cell index, rank).
         let mut around: HashMap<usize, Vec<(u64, u32)>> = HashMap::new();
         for g in 0..self.ghost_type.len() {
             for &gid in &self.ghost_nodes[g][..self.ghost_type[g].node_count()] {
@@ -305,8 +305,8 @@ impl Part {
         for v in around.values_mut() {
             v.sort_unstable();
         }
-        // Received entries: per neighbor, per shared grid point, the
-        // neighbor's zones there in zone order (as the neighbor sends them).
+        // Received entries: per neighbor, per shared node, the
+        // neighbor's cells there in cell order (as the neighbor sends them).
         let mut entry: HashMap<(usize, u64), i64> = HashMap::new();
         let mut e = 0i64;
         for nb in &self.neighbors {
@@ -326,7 +326,7 @@ impl Part {
         for &n in &shared {
             let n = n as usize;
             let mut terms: Vec<(u64, i64)> = (self.off[n] as usize..self.off[n + 1] as usize)
-                .map(|k| (self.zone_gid[self.adj[k] as usize / 8], self.adj[k]))
+                .map(|k| (self.cell_gid[self.adj[k] as usize / 8], self.adj[k]))
                 .collect();
             for &(z, _) in around.get(&n).into_iter().flatten() {
                 terms.push((z, -(entry[&(n, z)] + 1)));
@@ -339,12 +339,12 @@ impl Part {
         a
     }
 
-    /// Build the grid point -> zone corner rows from `znodes`.
+    /// Build the node -> cell corner rows from `znodes`.
     fn finish(&mut self) {
         let nn = self.node_count();
         let mut count = vec![0i64; nn + 1];
-        for lz in 0..self.zone_count() {
-            for &n in self.zone_nodes(lz) {
+        for lz in 0..self.cell_count() {
+            for &n in self.cell_nodes(lz) {
                 count[n as usize + 1] += 1;
             }
         }
@@ -353,8 +353,8 @@ impl Part {
         }
         let mut fill = count.clone();
         let mut adj = vec![0i64; count[nn] as usize];
-        for lz in 0..self.zone_count() {
-            let k = self.zone_type(lz).node_count();
+        for lz in 0..self.cell_count() {
+            let k = self.cell_type(lz).node_count();
             for c in 0..k {
                 let n = self.znodes[8 * lz + c] as usize;
                 adj[fill[n] as usize] = (lz * 8 + c) as i64;
@@ -365,19 +365,19 @@ impl Part {
         self.adj = adj;
     }
 
-    /// Zones (local and ghost) selected by a range.
-    pub fn zone_masks(&self, sel: &Selector, r: &Range) -> Result<(Vec<bool>, Vec<bool>)> {
+    /// Cells (local and ghost) selected by a region.
+    pub fn cell_masks(&self, sel: &Selector, r: &Region) -> Result<(Vec<bool>, Vec<bool>)> {
         ensure!(
             r.set.is_none(),
-            "zone ranges cannot use \"set\" (use \"group\")"
+            "cell regions cannot use \"set\" (use \"group\")"
         );
         let gi = match &r.group {
             Some(g) => Some(group_id(&self.group_names, g)?),
             None => None,
         };
-        let local = (0..self.zone_count())
+        let local = (0..self.cell_count())
             .map(|lz| {
-                gi.is_none_or(|g| self.zone_group[lz] == g) && sel.geometric(r, self.centroid(lz))
+                gi.is_none_or(|g| self.cell_group[lz] == g) && sel.geometric(r, self.centroid(lz))
             })
             .collect();
         let ghost = (0..self.ghost_type.len())
@@ -389,15 +389,15 @@ impl Part {
         Ok((local, ghost))
     }
 
-    /// Local grid points selected by a range.
-    pub fn node_mask(&self, sel: &Selector, r: &Range) -> Result<Vec<bool>> {
+    /// Local nodes selected by a region.
+    pub fn node_mask(&self, sel: &Selector, r: &Region) -> Result<Vec<bool>> {
         let nn = self.node_count();
         let mut mask: Vec<bool> = (0..nn).map(|n| sel.geometric(r, self.point(n))).collect();
         if let Some(s) = &r.set {
             let set = self.node_sets.get(s).with_context(|| {
                 let names: Vec<&str> = self.node_sets.keys().map(String::as_str).collect();
                 format!(
-                    "unknown grid-point set \"{s}\" (sets: {})",
+                    "unknown node set \"{s}\" (sets: {})",
                     names.join(", ")
                 )
             })?;
@@ -410,12 +410,12 @@ impl Part {
             }
         }
         if let Some(g) = &r.group {
-            // Grid points of the group's zones, on this rank or a neighbor.
+            // Nodes of the group's cells, on this rank or a neighbor.
             let gi = group_id(&self.group_names, g)?;
             let mut ing = vec![false; nn];
-            for lz in 0..self.zone_count() {
-                if self.zone_group[lz] == gi {
-                    for &n in self.zone_nodes(lz) {
+            for lz in 0..self.cell_count() {
+                if self.cell_group[lz] == gi {
+                    for &n in self.cell_nodes(lz) {
                         ing[n as usize] = true;
                     }
                 }
@@ -436,13 +436,13 @@ impl Part {
         Ok(mask)
     }
 
-    /// Apply `[[group]]` ranges in order. Group conditions in the ranges
+    /// Apply `[[group]]` regions in order. Group conditions in the regions
     /// refer to the groups of the mesh, before these assignments.
     pub fn apply_groups(&mut self, groups: &[GroupSpec], sel: &Selector) -> Result<()> {
-        let mut local = self.zone_group.clone();
+        let mut local = self.cell_group.clone();
         let mut ghost = self.ghost_group.clone();
         for g in groups {
-            let (ml, mg) = self.zone_masks(sel, &g.range)?;
+            let (ml, mg) = self.cell_masks(sel, &g.region)?;
             let gi = match self.group_names.iter().position(|n| n == &g.name) {
                 Some(i) => i as u32,
                 None => {
@@ -461,14 +461,14 @@ impl Part {
                 }
             }
         }
-        self.zone_group = local;
+        self.cell_group = local;
         self.ghost_group = ghost;
         Ok(())
     }
 
-    /// Faces of active local zones that no other active zone (local or
+    /// Faces of active local cells that no other active cell (local or
     /// ghost) shares. The two sides of an interface share their faces
-    /// (until one side's zones are removed).
+    /// (until one side's cells are removed).
     pub fn boundary_faces(&self, active: &[bool], ghost_active: &[bool]) -> Vec<Face> {
         let canonical = |mut key: Vec<u64>| {
             if self.split_base > 0 {
@@ -480,12 +480,12 @@ impl Part {
             key
         };
         let mut count: HashMap<Vec<u64>, (u32, usize, usize)> = HashMap::new();
-        for lz in 0..self.zone_count() {
+        for lz in 0..self.cell_count() {
             if !active[lz] {
                 continue;
             }
             let ids = &self.znodes[8 * lz..];
-            for (fi, f) in self.zone_type(lz).faces().iter().enumerate() {
+            for (fi, f) in self.cell_type(lz).faces().iter().enumerate() {
                 let key = canonical(f.iter().map(|&c| self.node_gid[ids[c] as usize]).collect());
                 count
                     .entry(key)
@@ -508,7 +508,7 @@ impl Part {
             .into_values()
             .filter(|e| e.0 == 1)
             .map(|(_, lz, fi)| {
-                let nodes: Vec<u32> = self.zone_type(lz).faces()[fi]
+                let nodes: Vec<u32> = self.cell_type(lz).faces()[fi]
                     .iter()
                     .map(|&c| self.znodes[8 * lz + c] as u32)
                     .collect();
@@ -517,22 +517,22 @@ impl Part {
                 let pts: Vec<[f64; 3]> = nodes.iter().map(|&n| self.point(n as usize)).collect();
                 let node_area = face_node_areas(&pts, self.centroid(lz));
                 Face {
-                    zone: lz,
+                    cell: lz,
                     nodes,
                     key,
                     node_area,
                 }
             })
             .collect();
-        faces.sort_by(|a, b| (a.zone, &a.key).cmp(&(b.zone, &b.key)));
+        faces.sort_by(|a, b| (a.cell, &a.key).cmp(&(b.cell, &b.key)));
         faces
     }
 
-    /// Separate the grid along interfaces. At each local grid point on an
-    /// interface face, the zones around the grid point fall into sides,
+    /// Separate the grid along interfaces. At each local node on an
+    /// interface face, the cells around the node fall into sides,
     /// joined across the faces that are not on an interface; the first side
-    /// (with the lowest zone index) keeps the grid point and every other
-    /// side gets a copy of it. Every rank that holds a grid point holds all
+    /// (with the lowest cell index) keeps the node and every other
+    /// side gets a copy of it. Every rank that holds a node holds all
     /// its copies, shared with the same ranks, so it evaluates the springs
     /// between them like every other rank. Returns the number of owned
     /// copies added.
@@ -542,18 +542,18 @@ impl Part {
         }
         ensure!(
             self.ghost_pos.len() == self.ghost_type.len(),
-            "interfaces need the positions of the ghost zones, which part files of older versions lack (split the mesh again with `vistrum partition`)"
+            "interfaces need the positions of the ghost cells, which part files of older versions lack (split the mesh again with `vistrum partition`)"
         );
         let n0 = self.global_nodes;
         ensure!(
             self.node_gid.iter().all(|&g| g < n0),
-            "grid-point indices exceed the grid-point count"
+            "node indices exceed the node count"
         );
-        let (nl, ng, nn) = (self.zone_count(), self.ghost_type.len(), self.node_count());
-        // Zones 0..nl are local, nl.. ghosts.
-        let ztype = |z: usize| if z < nl { self.zone_type(z) } else { self.ghost_type[z - nl] };
-        let zgid = |z: usize| if z < nl { self.zone_gid[z] } else { self.ghost_gid[z - nl] };
-        let zgroup = |z: usize| if z < nl { self.zone_group[z] } else { self.ghost_group[z - nl] };
+        let (nl, ng, nn) = (self.cell_count(), self.ghost_type.len(), self.node_count());
+        // Cells 0..nl are local, nl.. ghosts.
+        let ztype = |z: usize| if z < nl { self.cell_type(z) } else { self.ghost_type[z - nl] };
+        let zgid = |z: usize| if z < nl { self.cell_gid[z] } else { self.ghost_gid[z - nl] };
+        let zgroup = |z: usize| if z < nl { self.cell_group[z] } else { self.ghost_group[z - nl] };
         let cgid = |z: usize, c: usize| {
             if z < nl {
                 self.node_gid[self.znodes[8 * z + c] as usize]
@@ -574,10 +574,10 @@ impl Part {
             key
         };
 
-        // Interface faces with a local grid point: grid points -> interface
-        // and the two zones with their face index (the first interface
+        // Interface faces with a local node: nodes -> interface
+        // and the two cells with their face index (the first interface
         // that selects a face takes it).
-        let mut faces: HashMap<Vec<u64>, (u32, FaceZones)> = HashMap::new();
+        let mut faces: HashMap<Vec<u64>, (u32, FaceCells)> = HashMap::new();
         for (si, spec) in specs.iter().enumerate() {
             let groups = match &spec.between {
                 Some([a, b]) => Some([group_id(&self.group_names, a)?, group_id(&self.group_names, b)?]),
@@ -589,7 +589,7 @@ impl Part {
                 Some(_) => 0,
                 None => 3,
             };
-            // Between groups: only faces whose grid points all touch zones
+            // Between groups: only faces whose nodes all touch cells
             // of both groups can be between them.
             let mut touch = vec![0u8; if groups.is_some() { nn } else { 0 }];
             let mut touch_ghost: HashMap<u64, u8> = HashMap::new();
@@ -608,7 +608,7 @@ impl Part {
                     }
                 }
             }
-            let mut mine: HashMap<Vec<u64>, FaceZones> = HashMap::new();
+            let mut mine: HashMap<Vec<u64>, FaceCells> = HashMap::new();
             for z in 0..nl + ng {
                 if side(z) == 0 {
                     continue;
@@ -624,7 +624,7 @@ impl Part {
                             let t = l.map_or_else(|| touch_ghost.get(&g).copied().unwrap_or(0), |n| touch[n]);
                             ok &= t == 3;
                         }
-                        if let Some(r) = &spec.range {
+                        if let Some(r) = &spec.region {
                             ok &= sel.geometric(r, cpos(z, c));
                         }
                     }
@@ -640,7 +640,7 @@ impl Part {
             }
         }
 
-        // The sides around each local grid point on an interface face.
+        // The sides around each local node on an interface face.
         let mut inodes: Vec<usize> = faces
             .keys()
             .flatten()
@@ -658,7 +658,7 @@ impl Part {
                 }
             }
         }
-        // Per split grid point: the zones around it and their sides.
+        // Per split node: the cells around it and their sides.
         let mut split: BTreeMap<usize, (usize, Vec<(usize, usize)>)> = BTreeMap::new();
         for &x in &inodes {
             let gx = self.node_gid[x];
@@ -688,7 +688,7 @@ impl Part {
                 if v.len() == 2 && !faces.contains_key(key) {
                     let (a, b) = (root(&mut parent, v[0]), root(&mut parent, v[1]));
                     // Join under the lower index, so each side's root is its
-                    // first zone.
+                    // first cell.
                     parent[a.max(b)] = a.min(b);
                 }
             }
@@ -725,20 +725,20 @@ impl Part {
         let local_copy = |x: usize, k: usize| if k == 0 { x } else { copy_index[&(x, k)] };
 
         // Interface faces and the pairs of copies on them, in the order of
-        // their grid points; the zones of each face by global index.
-        let mut keyed: Vec<(Vec<u64>, (u32, FaceZones))> = faces.into_iter().collect();
+        // their nodes; the cells of each face by global index.
+        let mut keyed: Vec<(Vec<u64>, (u32, FaceCells))> = faces.into_iter().collect();
         keyed.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         let mut pair_of: BTreeMap<(u64, u64), (usize, usize, u32)> = BTreeMap::new();
         let mut raw = Vec::with_capacity(keyed.len());
         for (_, (si, zs)) in keyed.iter_mut() {
             zs.sort_by_key(|&(z, _)| zgid(z));
-            let (zones, fis) = ([zs[0].0, zs[1].0], [zs[0].1, zs[1].1]);
-            let corners: Vec<usize> = ztype(zones[0]).faces()[fis[0]].to_vec();
+            let (cells, fis) = ([zs[0].0, zs[1].0], [zs[0].1, zs[1].1]);
+            let corners: Vec<usize> = ztype(cells[0]).faces()[fis[0]].to_vec();
             let mut ends = Vec::with_capacity(corners.len());
             for &c in &corners {
-                let g = cgid(zones[0], c);
+                let g = cgid(cells[0], c);
                 let end = self.local_node(g).and_then(|x| {
-                    let (ka, kb) = (side_at(x, zones[0])?, side_at(x, zones[1])?);
+                    let (ka, kb) = (side_at(x, cells[0])?, side_at(x, cells[1])?);
                     (ka != kb).then(|| {
                         let (lo, hi) = (ka.min(kb), ka.max(kb));
                         let key = (g + lo as u64 * n0, g + hi as u64 * n0);
@@ -749,7 +749,7 @@ impl Part {
                 });
                 ends.push(end);
             }
-            raw.push((*si, zones, corners, ends));
+            raw.push((*si, cells, corners, ends));
         }
         let pair_index: HashMap<(u64, u64), i32> =
             pair_of.keys().enumerate().map(|(i, &k)| (k, i as i32)).collect();
@@ -760,19 +760,19 @@ impl Part {
                 iface: si,
             })
             .collect();
-        let zone_ref = |z: usize| if z < nl { z as i64 } else { -((z - nl) as i64 + 1) };
+        let cell_ref = |z: usize| if z < nl { z as i64 } else { -((z - nl) as i64 + 1) };
         let iface: Vec<IFace> = raw
             .into_iter()
-            .map(|(si, zones, corners, ends)| IFace {
+            .map(|(si, cells, corners, ends)| IFace {
                 iface: si,
-                zones: [zone_ref(zones[0]), zone_ref(zones[1])],
+                cells: [cell_ref(cells[0]), cell_ref(cells[1])],
                 corners: corners.iter().map(|&c| c as u8).collect(),
                 pair: ends.iter().map(|e| e.map_or(-1, |(k, _)| pair_index[&k])).collect(),
                 first: ends.iter().map(|e| e.is_some_and(|(_, f)| f)).collect(),
             })
             .collect();
 
-        // Renumber the zones of the other sides to the copies, and add the
+        // Renumber the cells of the other sides to the copies, and add the
         // copies with the position, owner and sharing of their originals.
         let mut znodes = std::mem::take(&mut self.znodes);
         let mut ghost_nodes = std::mem::take(&mut self.ghost_nodes);
@@ -830,19 +830,19 @@ impl Part {
         Ok(owned)
     }
 
-    /// Box of hexahedral zones (`n` divisions along x, y, z), generated
+    /// Box of hexahedral cells (`n` divisions along x, y, z), generated
     /// directly as part `rank` of `size`: the box is bisected recursively
     /// along its longest side, with cells in proportion to the ranks.
-    pub fn brick(origin: [f64; 3], size: [f64; 3], n: [usize; 3], rank: usize, nranks: usize) -> Part {
+    pub fn box_grid(origin: [f64; 3], size: [f64; 3], n: [usize; 3], rank: usize, nranks: usize) -> Part {
         let [nx, ny, nz] = n;
-        let tree = BrickTree::new(n, size, nranks);
+        let tree = BoxTree::new(n, size, nranks);
         let (lo, hi) = tree.blocks[rank];
         let coord = |i: usize, a: usize| origin[a] + size[a] * i as f64 / n[a] as f64;
         let node_id = |i: usize, j: usize, k: usize| (i + (nx + 1) * (j + (ny + 1) * k)) as u64;
         let mut p = Part {
             rank,
             size: nranks,
-            global_zones: (nx * ny * nz) as u64,
+            global_cells: (nx * ny * nz) as u64,
             global_nodes: ((nx + 1) * (ny + 1) * (nz + 1)) as u64,
             bounds: (origin, [origin[0] + size[0], origin[1] + size[1], origin[2] + size[2]]),
             group_names: vec!["default".into()],
@@ -909,10 +909,10 @@ impl Part {
         for k in lo[2]..hi[2] {
             for j in lo[1]..hi[1] {
                 for i in lo[0]..hi[0] {
-                    p.zone_gid.push((i + nx * (j + ny * k)) as u64);
-                    p.ztype.push(ZoneType::Hex as i32);
+                    p.cell_gid.push((i + nx * (j + ny * k)) as u64);
+                    p.ztype.push(CellType::Hex as i32);
                     p.znodes.extend(hex(i, j, k).map(|(a, b, c)| local(a, b, c)));
-                    p.zone_group.push(0);
+                    p.cell_group.push(0);
                 }
             }
         }
@@ -934,7 +934,7 @@ impl Part {
                             c[x] += q[x];
                         }
                     }
-                    p.ghost_type.push(ZoneType::Hex);
+                    p.ghost_type.push(CellType::Hex);
                     p.ghost_nodes.push(corners.map(|(a, b, d)| node_id(a, b, d)));
                     p.ghost_centroid.push(c.map(|v| v / 8.0));
                     p.ghost_group.push(0);
@@ -954,14 +954,14 @@ impl Part {
             std::fs::File::create(path).with_context(|| format!("creating {}", path.display()))?,
         );
         w.write_all(PART_MAGIC)?;
-        put_u64s(&mut w, &[self.rank as u64, self.size as u64, self.node_count() as u64, self.zone_count() as u64, self.ghost_type.len() as u64, self.neighbors.len() as u64, self.node_sets.len() as u64])?;
+        put_u64s(&mut w, &[self.rank as u64, self.size as u64, self.node_count() as u64, self.cell_count() as u64, self.ghost_type.len() as u64, self.neighbors.len() as u64, self.node_sets.len() as u64])?;
         put_u64s(&mut w, &self.node_gid)?;
         put_f64s(&mut w, &self.pos)?;
         put_i32s(&mut w, &self.owned)?;
-        put_u64s(&mut w, &self.zone_gid)?;
+        put_u64s(&mut w, &self.cell_gid)?;
         put_i32s(&mut w, &self.ztype)?;
         put_i32s(&mut w, &self.znodes)?;
-        put_u32s(&mut w, &self.zone_group)?;
+        put_u32s(&mut w, &self.cell_group)?;
         for nb in &self.neighbors {
             put_u64s(&mut w, &[nb.rank as u64, nb.nodes.len() as u64])?;
             put_i32s(&mut w, &nb.nodes)?;
@@ -1014,8 +1014,8 @@ impl Part {
         let mut p = Part {
             rank,
             size,
-            global_zones: info.zones,
-            global_nodes: info.gridpoints,
+            global_cells: info.cells,
+            global_nodes: info.nodes,
             bounds: (info.bounds[0], info.bounds[1]),
             group_names: info.groups.clone(),
             ..Default::default()
@@ -1023,10 +1023,10 @@ impl Part {
         p.node_gid = get_u64s(&mut r, nn)?;
         p.pos = get_f64s(&mut r, 3 * nn)?;
         p.owned = get_i32s(&mut r, nn)?;
-        p.zone_gid = get_u64s(&mut r, nz)?;
+        p.cell_gid = get_u64s(&mut r, nz)?;
         p.ztype = get_i32s(&mut r, nz)?;
         p.znodes = get_i32s(&mut r, 8 * nz)?;
-        p.zone_group = get_u32s(&mut r, nz)?;
+        p.cell_group = get_u32s(&mut r, nz)?;
         for _ in 0..nnb {
             let h = get_u64s(&mut r, 2)?;
             p.neighbors.push(Neighbor {
@@ -1034,7 +1034,7 @@ impl Part {
                 nodes: get_i32s(&mut r, h[1] as usize)?,
             });
         }
-        p.ghost_type = get_i32s(&mut r, ng)?.into_iter().map(zone_type_of).collect();
+        p.ghost_type = get_i32s(&mut r, ng)?.into_iter().map(cell_type_of).collect();
         let gn = get_u64s(&mut r, 8 * ng)?;
         p.ghost_nodes = gn.chunks_exact(8).map(|c| c.try_into().unwrap()).collect();
         let gc = get_f64s(&mut r, 3 * ng)?;
@@ -1042,7 +1042,7 @@ impl Part {
         p.ghost_group = get_u32s(&mut r, ng)?;
         p.ghost_gid = get_u64s(&mut r, ng)?;
         p.ghost_rank = get_u32s(&mut r, ng)?;
-        // Format 1 lacks the ghost zones' corner positions (needed only by
+        // Format 1 lacks the ghost cells' corner positions (needed only by
         // interfaces).
         if &magic == PART_MAGIC {
             let gp = get_f64s(&mut r, 24 * ng)?;
@@ -1062,15 +1062,15 @@ impl Part {
 }
 
 /// The part of a model's mesh for `rank` of `size`, with the model's
-/// `[[group]]` ranges applied.
+/// `[[group]]` regions applied.
 pub fn build(model: &Model, rank: usize, size: usize) -> Result<Part> {
     model.check_mesh_spec()?;
     let mut p = match &model.mesh {
-        MeshSpec::Brick {
+        MeshSpec::Box {
             origin,
             size: s,
-            zones,
-        } => Part::brick(*origin, *s, *zones, rank, size),
+            cells,
+        } => Part::box_grid(*origin, *s, *cells, rank, size),
         MeshSpec::Gmsh { file } => {
             let mesh = crate::gmsh::read(&model.base_dir.join(file))?;
             Splitter::new(&mesh, size).part(rank)
@@ -1086,7 +1086,7 @@ pub fn build(model: &Model, rank: usize, size: usize) -> Result<Part> {
     Ok(p)
 }
 
-/// Format 2 adds the corner positions of the ghost zones.
+/// Format 2 adds the corner positions of the ghost cells.
 const PART_MAGIC: &[u8; 8] = b"VSTRPRT2";
 const PART_MAGIC_1: &[u8; 8] = b"VSTRPRT1";
 
@@ -1094,8 +1094,8 @@ const PART_MAGIC_1: &[u8; 8] = b"VSTRPRT1";
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct PartsInfo {
     pub ranks: usize,
-    pub zones: u64,
-    pub gridpoints: u64,
+    pub cells: u64,
+    pub nodes: u64,
     pub bounds: [[f64; 3]; 2],
     pub groups: Vec<String>,
     pub sets: Vec<String>,
@@ -1132,7 +1132,7 @@ fn get_f64s(r: &mut impl Read, n: usize) -> Result<Vec<f64>> {
 }
 
 /// Split of a structured box into blocks, one per rank.
-struct BrickTree {
+struct BoxTree {
     /// Cell ranges [lo, hi) per rank (empty when there are more ranks than cells).
     blocks: Vec<([usize; 3], [usize; 3])>,
     nodes: Vec<TreeNode>,
@@ -1148,9 +1148,9 @@ enum TreeNode {
     },
 }
 
-impl BrickTree {
-    fn new(n: [usize; 3], size: [f64; 3], parts: usize) -> BrickTree {
-        let mut t = BrickTree {
+impl BoxTree {
+    fn new(n: [usize; 3], size: [f64; 3], parts: usize) -> BoxTree {
+        let mut t = BoxTree {
             blocks: vec![([0; 3], [0; 3]); parts],
             nodes: Vec::new(),
         };
@@ -1210,10 +1210,10 @@ impl BrickTree {
 pub struct Splitter<'m> {
     mesh: &'m Mesh,
     part: Vec<u32>,
-    zones_of: Vec<Vec<usize>>,
-    /// Grid point -> zones, compressed rows.
+    cells_of: Vec<Vec<usize>>,
+    /// Node -> cells, compressed rows.
     node_off: Vec<usize>,
-    node_zones: Vec<usize>,
+    node_cells: Vec<usize>,
 }
 
 impl<'m> Splitter<'m> {
@@ -1221,16 +1221,16 @@ impl<'m> Splitter<'m> {
         let part = if parts > 1 {
             rcb(mesh, parts)
         } else {
-            vec![0; mesh.zone_count()]
+            vec![0; mesh.cell_count()]
         };
-        let mut zones_of = vec![Vec::new(); parts];
+        let mut cells_of = vec![Vec::new(); parts];
         for (z, &p) in part.iter().enumerate() {
-            zones_of[p as usize].push(z);
+            cells_of[p as usize].push(z);
         }
         let nn = mesh.nodes.len();
         let mut node_off = vec![0usize; nn + 1];
-        for z in 0..mesh.zone_count() {
-            for &n in mesh.zone_node_slice(z) {
+        for z in 0..mesh.cell_count() {
+            for &n in mesh.cell_node_slice(z) {
                 node_off[n as usize + 1] += 1;
             }
         }
@@ -1238,28 +1238,28 @@ impl<'m> Splitter<'m> {
             node_off[i + 1] += node_off[i];
         }
         let mut fill = node_off.clone();
-        let mut node_zones = vec![0usize; node_off[nn]];
-        for z in 0..mesh.zone_count() {
-            for &n in mesh.zone_node_slice(z) {
-                node_zones[fill[n as usize]] = z;
+        let mut node_cells = vec![0usize; node_off[nn]];
+        for z in 0..mesh.cell_count() {
+            for &n in mesh.cell_node_slice(z) {
+                node_cells[fill[n as usize]] = z;
                 fill[n as usize] += 1;
             }
         }
         Splitter {
             mesh,
             part,
-            zones_of,
+            cells_of,
             node_off,
-            node_zones,
+            node_cells,
         }
     }
 
     pub fn info(&self) -> PartsInfo {
         let (lo, hi) = self.mesh.bounds();
         PartsInfo {
-            ranks: self.zones_of.len(),
-            zones: self.mesh.zone_count() as u64,
-            gridpoints: self.mesh.nodes.len() as u64,
+            ranks: self.cells_of.len(),
+            cells: self.mesh.cell_count() as u64,
+            nodes: self.mesh.nodes.len() as u64,
             bounds: [lo, hi],
             groups: self.mesh.group_names.clone(),
             sets: self.mesh.node_sets.keys().cloned().collect(),
@@ -1268,35 +1268,35 @@ impl<'m> Splitter<'m> {
 
     pub fn part(&self, rank: usize) -> Part {
         let mesh = self.mesh;
-        let size = self.zones_of.len();
-        let zones = &self.zones_of[rank];
+        let size = self.cells_of.len();
+        let cells = &self.cells_of[rank];
         let (lo, hi) = mesh.bounds();
         let mut p = Part {
             rank,
             size,
-            global_zones: mesh.zone_count() as u64,
+            global_cells: mesh.cell_count() as u64,
             global_nodes: mesh.nodes.len() as u64,
             bounds: (lo, hi),
             group_names: mesh.group_names.clone(),
             ..Default::default()
         };
-        let mut nodes: Vec<u64> = zones
+        let mut nodes: Vec<u64> = cells
             .iter()
-            .flat_map(|&z| mesh.zone_node_slice(z).iter().copied())
+            .flat_map(|&z| mesh.cell_node_slice(z).iter().copied())
             .collect();
         nodes.sort_unstable();
         nodes.dedup();
         let local = |g: u64| nodes.binary_search(&g).unwrap() as i32;
-        for &z in zones {
-            p.zone_gid.push(z as u64);
-            p.ztype.push(mesh.zone_type[z] as i32);
-            p.znodes.extend(mesh.zone_nodes[z].map(local));
-            p.zone_group.push(mesh.zone_group[z]);
+        for &z in cells {
+            p.cell_gid.push(z as u64);
+            p.ztype.push(mesh.cell_type[z] as i32);
+            p.znodes.extend(mesh.cell_nodes[z].map(local));
+            p.cell_group.push(mesh.cell_group[z]);
         }
         let mut ghosts = Vec::new();
         let mut shared: Vec<(usize, u64)> = Vec::new();
         for &g in &nodes {
-            let around = &self.node_zones[self.node_off[g as usize]..self.node_off[g as usize + 1]];
+            let around = &self.node_cells[self.node_off[g as usize]..self.node_off[g as usize + 1]];
             let mut owner = rank;
             for &z in around {
                 let q = self.part[z] as usize;
@@ -1312,13 +1312,13 @@ impl<'m> Splitter<'m> {
         ghosts.sort_unstable();
         ghosts.dedup();
         for z in ghosts {
-            p.ghost_type.push(mesh.zone_type[z]);
-            p.ghost_nodes.push(mesh.zone_nodes[z]);
+            p.ghost_type.push(mesh.cell_type[z]);
+            p.ghost_nodes.push(mesh.cell_nodes[z]);
             p.ghost_centroid.push(mesh.centroid(z));
-            p.ghost_group.push(mesh.zone_group[z]);
+            p.ghost_group.push(mesh.cell_group[z]);
             p.ghost_gid.push(z as u64);
             p.ghost_rank.push(self.part[z]);
-            p.ghost_pos.push(mesh.zone_nodes[z].map(|g| mesh.nodes[g as usize]));
+            p.ghost_pos.push(mesh.cell_nodes[z].map(|g| mesh.nodes[g as usize]));
         }
         shared.sort_unstable();
         shared.dedup();
@@ -1349,12 +1349,12 @@ impl<'m> Splitter<'m> {
 mod tests {
     use super::*;
 
-    fn check_parts(parts: &[Part], zones: usize, nodes: usize) {
+    fn check_parts(parts: &[Part], cells: usize, nodes: usize) {
         let owned: i32 = parts.iter().map(|s| s.owned.iter().sum::<i32>()).sum();
-        assert_eq!(owned as usize, nodes, "every grid point has one owner");
-        let mut all: Vec<u64> = parts.iter().flat_map(|p| p.zone_gid.iter().copied()).collect();
+        assert_eq!(owned as usize, nodes, "every node has one owner");
+        let mut all: Vec<u64> = parts.iter().flat_map(|p| p.cell_gid.iter().copied()).collect();
         all.sort_unstable();
-        assert_eq!(all, (0..zones as u64).collect::<Vec<_>>(), "zones are split");
+        assert_eq!(all, (0..cells as u64).collect::<Vec<_>>(), "cells are split");
         // Shared lists are symmetric.
         for s in parts {
             for nb in &s.neighbors {
@@ -1376,7 +1376,7 @@ mod tests {
 
     #[test]
     fn rcb_balances_and_covers() {
-        let m = Mesh::brick([0.0; 3], [4.0, 2.0, 1.0], [8, 4, 2]);
+        let m = Mesh::box_grid([0.0; 3], [4.0, 2.0, 1.0], [8, 4, 2]);
         let part = rcb(&m, 4);
         let mut counts = [0usize; 4];
         for &p in &part {
@@ -1385,27 +1385,27 @@ mod tests {
         assert_eq!(counts, [16, 16, 16, 16]);
         let sp = Splitter::new(&m, 4);
         let parts: Vec<Part> = (0..4).map(|r| sp.part(r)).collect();
-        check_parts(&parts, m.zone_count(), m.nodes.len());
+        check_parts(&parts, m.cell_count(), m.nodes.len());
     }
 
     #[test]
-    fn brick_parts_match_the_split_mesh() {
+    fn box_parts_match_the_split_mesh() {
         let (origin, size, n) = ([1.0, -2.0, 0.5], [4.0, 2.0, 3.0], [7, 3, 5]);
-        let m = Mesh::brick(origin, size, n);
+        let m = Mesh::box_grid(origin, size, n);
         for ranks in [1, 2, 3, 5, 8, 200] {
-            let parts: Vec<Part> = (0..ranks).map(|r| Part::brick(origin, size, n, r, ranks)).collect();
-            check_parts(&parts, m.zone_count(), m.nodes.len());
+            let parts: Vec<Part> = (0..ranks).map(|r| Part::box_grid(origin, size, n, r, ranks)).collect();
+            check_parts(&parts, m.cell_count(), m.nodes.len());
             for p in &parts {
-                for lz in 0..p.zone_count() {
-                    let g = p.zone_gid[lz] as usize;
-                    let ids: Vec<u64> = p.zone_nodes(lz).iter().map(|&l| p.node_gid[l as usize]).collect();
-                    assert_eq!(ids, m.zone_node_slice(g), "zone {g} nodes");
+                for lz in 0..p.cell_count() {
+                    let g = p.cell_gid[lz] as usize;
+                    let ids: Vec<u64> = p.cell_nodes(lz).iter().map(|&l| p.node_gid[l as usize]).collect();
+                    assert_eq!(ids, m.cell_node_slice(g), "cell {g} nodes");
                     assert_eq!(p.centroid(lz), m.centroid(g));
                 }
                 for (i, gn) in p.ghost_nodes.iter().enumerate() {
                     let g = gn[0];
-                    let z = (0..m.zone_count()).find(|&z| m.zone_nodes[z] == *gn).unwrap();
-                    assert!(!p.zone_gid.contains(&(z as u64)), "ghost {g} is not local");
+                    let z = (0..m.cell_count()).find(|&z| m.cell_nodes[z] == *gn).unwrap();
+                    assert!(!p.cell_gid.contains(&(z as u64)), "ghost {g} is not local");
                     assert_eq!(p.ghost_centroid[i], m.centroid(z));
                 }
                 for n in 0..p.node_count() {

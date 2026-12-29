@@ -12,14 +12,14 @@ use anyhow::{Context, Result, ensure};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-/// Format 2 adds the zone history variables to format 1, format 3 the pore
-/// pressure and saturation of the grid points, the flow time, and whether
+/// Format 2 adds the cell history variables to format 1, format 3 the pore
+/// pressure and saturation of the nodes, the flow time, and whether
 /// the stage stopped in its fluid flow, format 4 the interface state,
-/// format 5 the state of the structural elements, format 6 the grid-point
+/// format 5 the state of the structural elements, format 6 the node
 /// coordinates (they move in large strain), format 7 the temperatures of
-/// the grid points and zones, format 8 the record of the model's script
+/// the nodes and cells, format 8 the record of the model's script
 /// (JSON: its changes and variables), format 9 the time at the start of the
-/// stage and the creep time step, with 10 zone history variables instead of
+/// stage and the creep time step, with 10 cell history variables instead of
 /// 4, format 10 the state of the large-sliding contacts.
 const MAGIC: &[u8; 8] = b"VSTRCH10";
 const MAGIC_9: &[u8; 8] = b"VSTRCHK9";
@@ -89,7 +89,7 @@ pub fn save(
             ranks as u64,
             sub.rank as u64,
             sub.node_count() as u64,
-            sub.zone_count() as u64,
+            sub.cell_count() as u64,
             stage as u64,
             stage_steps as u64,
             complete as u64,
@@ -165,7 +165,7 @@ pub fn load(stem: &Path, sub: &Part, ranks: usize) -> Result<Checkpoint> {
         h[0]
     );
     ensure!(
-        h[2] as usize == sub.node_count() && h[3] as usize == sub.zone_count(),
+        h[2] as usize == sub.node_count() && h[3] as usize == sub.cell_count(),
         "checkpoint does not match this mesh"
     );
     let mut st = State::zeros(sub);
@@ -183,9 +183,9 @@ pub fn load(stem: &Path, sub: &Part, ranks: usize) -> Result<Checkpoint> {
     }
     // Older formats lack the later arrays: they start at zero (and the
     // coordinates at those of the mesh).
-    // Formats before 9 hold 4 zone history variables per zone.
+    // Formats before 9 hold 4 cell history variables per cell.
     if !v9 && &magic != MAGIC_1 {
-        for z in 0..sub.zone_count() {
+        for z in 0..sub.cell_count() {
             for x in &mut st.zvar[z * ZV_STRIDE..z * ZV_STRIDE + 4] {
                 r.read_exact(&mut buf)?;
                 *x = f64::from_le_bytes(buf);

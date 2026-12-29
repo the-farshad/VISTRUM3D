@@ -14,15 +14,15 @@ fn workdir(name: &str) -> PathBuf {
     d
 }
 
-/// Elastic column under gravity with `zones` layers.
-fn column(zones: usize, solve: &str) -> String {
+/// Elastic column under gravity with `cells` layers.
+fn column(cells: usize, solve: &str) -> String {
     format!(
         r#"title = "column"
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 10.0]
-zones = [1, 1, {zones}]
+cells = [1, 1, {cells}]
 [settings]
 gravity = [0.0, 0.0, -9.81]
 [history]
@@ -38,11 +38,11 @@ poisson = 0.25
 name = "gravity"
 assign = [{{ material = "soil" }}]
 fix = [
-  {{ range = {{ z = [0.0, 0.0] }}, dof = "xyz" }},
-  {{ range = {{ x = [0.0, 0.0] }}, dof = "x" }},
-  {{ range = {{ x = [1.0, 1.0] }}, dof = "x" }},
-  {{ range = {{ y = [0.0, 0.0] }}, dof = "y" }},
-  {{ range = {{ y = [1.0, 1.0] }}, dof = "y" }},
+  {{ region = {{ z = [0.0, 0.0] }}, dof = "xyz" }},
+  {{ region = {{ x = [0.0, 0.0] }}, dof = "x" }},
+  {{ region = {{ x = [1.0, 1.0] }}, dof = "x" }},
+  {{ region = {{ y = [0.0, 0.0] }}, dof = "y" }},
+  {{ region = {{ y = [1.0, 1.0] }}, dof = "y" }},
 ]
 solve = {solve}
 "#
@@ -277,7 +277,7 @@ mod server {
             serde_json::from_slice::<serde_json::Value>(b[4..4 + n].trim_ascii_end()).unwrap()
         };
         let all = surface("");
-        // 20 layers of one zone: 4 sides each plus top and bottom.
+        // 20 layers of one cell: 4 sides each plus top and bottom.
         assert_eq!(all["faces"], 4 * 20 + 2);
         assert_eq!(all["total_cells"], 20);
         let cut = surface("&clip_axis=z&clip_value=5.0&clip_keep=below");
@@ -308,15 +308,15 @@ mod server {
         let post = |path: &str, body: &Value| -> (u16, Vec<u8>) { http(&s, "POST", path, &body.to_string(), None) };
 
         let parsed = json(&s, "POST", "/api/model/parse", &json!({ "text": text }).to_string());
-        assert_eq!(parsed["model"]["mesh"]["zones"], json!([1, 1, 20]));
+        assert_eq!(parsed["model"]["mesh"]["cells"], json!([1, 1, 20]));
         assert_eq!(parsed["error"], Value::Null);
         let bad = json(&s, "POST", "/api/model/parse", &json!({ "text": "[mesh]\ntype = \"cube\"" }).to_string());
         assert!(bad["error"].as_str().unwrap().contains("cube"), "{bad}");
 
         // A group and a pressure, keeping the comment.
         let edits = json!({ "text": text, "edits": [
-            { "op": "push", "path": ["group"], "value": "{ name = \"top\", range = { z = [5.0, 10.0] } }" },
-            { "op": "push", "path": ["stage", 0, "pressure"], "value": "{ range = { z = [10.0, 10.0] }, value = 1.0e4 }" },
+            { "op": "push", "path": ["group"], "value": "{ name = \"top\", region = { z = [5.0, 10.0] } }" },
+            { "op": "push", "path": ["stage", 0, "pressure"], "value": "{ region = { z = [10.0, 10.0] }, value = 1.0e4 }" },
         ] });
         let edited = json(&s, "POST", "/api/model/edit", &edits.to_string());
         let new = edited["text"].as_str().unwrap();
@@ -326,25 +326,25 @@ mod server {
         let (code, _) = post("/api/model/edit", &json!({ "text": text, "edits": [{ "op": "remove", "path": ["nothing"] }] }));
         assert_eq!(code, 400);
 
-        // The unsaved model before and after its stage, with a range.
+        // The unsaved model before and after its stage, with a region.
         let preview = |body: Value| -> Value {
             let (code, b) = post("/api/preview", &body);
             assert_eq!(code, 200, "{}", String::from_utf8_lossy(&b));
             let n = u32::from_le_bytes(b[..4].try_into().unwrap()) as usize;
             serde_json::from_slice(b[4..4 + n].trim_ascii_end()).unwrap()
         };
-        let p = preview(json!({ "model": "model.toml", "text": new, "stage": 1, "range": { "z": [10.0, 10.0] } }));
+        let p = preview(json!({ "model": "model.toml", "text": new, "stage": 1, "region": { "z": [10.0, 10.0] } }));
         let meta = &p["meta"];
         assert_eq!(meta["groups"], json!(["default", "top"]));
-        assert_eq!(meta["materials"], json!(["null", "soil"]));
+        assert_eq!(meta["materials"], json!(["none", "soil"]));
         assert_eq!(meta["selected_points"], 4);
-        assert_eq!(meta["selected_zones"], 0);
+        assert_eq!(meta["selected_cells"], 0);
         assert_eq!(p["faces"], 4 * 20 + 2);
         let names: Vec<&str> = p["fields"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect();
         for n in ["fixity", "pressure", "selected", "group", "material"] {
             assert!(names.contains(&n), "{n} in {names:?}");
         }
-        // Before the stage all zones are null; hiding them leaves nothing.
+        // Before the stage all cells are null; hiding them leaves nothing.
         let empty = preview(json!({ "model": "model.toml", "text": new, "stage": 0, "hide_materials": "0" }));
         assert_eq!(empty["faces"], 0);
         assert_eq!(empty["meta"]["stage"], 0);
@@ -365,7 +365,7 @@ mod server {
         let model = column(20, "{ ratio = 1.0e-6 }")
             .replace(
                 "[[material]]",
-                "[[interface]]\nname = \"joint\"\nrange = { z = [5.0, 5.0] }\nnormal_stiffness = 1.0e10\nshear_stiffness = 1.0e10\nfriction = 30.0\n\
+                "[[interface]]\nname = \"joint\"\nregion = { z = [5.0, 5.0] }\nnormal_stiffness = 1.0e10\nshear_stiffness = 1.0e10\nfriction = 30.0\n\
                  [[structure]]\nname = \"bolt\"\ntype = \"cable\"\nlines = [[[0.5, 0.5, 1.0], [0.5, 0.5, 9.0]]]\nsegments = 4\nyoung = 2.0e11\narea = 5.0e-6\n[[material]]",
             )
             .replace("name = \"gravity\"\n", "name = \"gravity\"\ninstall = [\"bolt\"]\n");
@@ -612,11 +612,11 @@ mod mcp {
         let r = c.tool(10, "write_file", json!({ "path": "column.toml", "content": model }));
         assert_eq!(r["isError"], false, "{r}");
         let r = c.tool(11, "check_model", json!({ "model": "column.toml" }));
-        assert!(text(&r).contains("zones: 20,"), "{r}");
-        let r = c.tool(111, "preview_model", json!({ "model": "column.toml", "range": { "z": [10.0, 10.0] } }));
+        assert!(text(&r).contains("cells: 20,"), "{r}");
+        let r = c.tool(111, "preview_model", json!({ "model": "column.toml", "region": { "z": [10.0, 10.0] } }));
         let p = &r["structuredContent"];
-        assert!(p["zones"] == 20 && p["selected_points"] == 4 && p["selected_zones"] == 0, "{r}");
-        assert_eq!(p["materials"], json!(["null", "soil"]));
+        assert!(p["cells"] == 20 && p["selected_points"] == 4 && p["selected_cells"] == 0, "{r}");
+        assert_eq!(p["materials"], json!(["none", "soil"]));
         let r = c.tool(112, "preview_model", json!({ "model": "column.toml", "stage": 5 }));
         assert_eq!(r["isError"], true, "{r}");
         let r = c.tool(12, "read_file", json!({ "path": "missing.toml" }));
@@ -645,21 +645,21 @@ mod mcp {
         let args = json!({ "file": format!("column_out/{file}"), "point": [0.5, 0.5, 10.0] });
         let r = c.tool(19, "result_statistics", args);
         let s = &r["structuredContent"];
-        assert_eq!(s["zones"], 20);
-        let dz = range(s, "gridpoint_ranges", "displacement.z");
+        assert_eq!(s["cells"], 20);
+        let dz = range(s, "node_ranges", "displacement.z");
         let settlement = 2000.0 * 9.81 * 100.0 / (2.0 * 1.2e8);
         let got = -dz["min"]["value"].as_f64().unwrap();
         assert!((got / settlement - 1.0).abs() < 0.01, "settlement {got}, exact {settlement}");
         assert_eq!(dz["min"]["at"][2], 10.0);
-        let szz = range(s, "zone_ranges", "stress.zz");
+        let szz = range(s, "cell_ranges", "stress.zz");
         let bottom = -2000.0 * 9.81 * 9.75;
         let got = szz["min"]["value"].as_f64().unwrap();
         assert!((got / bottom - 1.0).abs() < 0.01, "bottom stress {got}, exact {bottom}");
         assert_eq!(szz["min"]["at"][2], 0.25);
-        assert_eq!(s["zone_counts"]["material"]["1"], 20);
-        assert_eq!(s["nearest_gridpoint"]["at"][2], 10.0);
-        assert_eq!(s["nearest_zone"]["distance"], 0.25);
-        assert!(s["nearest_zone"]["values"]["stress"].as_array().unwrap().len() == 6);
+        assert_eq!(s["cell_counts"]["material"]["1"], 20);
+        assert_eq!(s["nearest_node"]["at"][2], 10.0);
+        assert_eq!(s["nearest_cell"]["distance"], 0.25);
+        assert!(s["nearest_cell"]["values"]["stress"].as_array().unwrap().len() == 6);
 
         // A cancelled request gets no reply; the server goes on.
         let r = c.tool(20, "run_model", json!({ "model": "long.toml", "device": "cpu" }));

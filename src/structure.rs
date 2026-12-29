@@ -1,11 +1,11 @@
 //! Structural elements: cables, beams and piles along polylines, linked to
-//! the zones they lie in.
+//! the cells they lie in.
 //!
 //! Structures are small next to the grid, so every rank holds all of them
 //! and computes them alike. Each link takes the motion of a point of its
-//! zone (from the rank that owns the zone, summed over all ranks so that
+//! cell (from the rank that owns the cell, summed over all ranks so that
 //! every rank has it) and gives back a force, which every rank adds to its
-//! own grid points of the zone in link order. Results therefore do not
+//! own nodes of the cell in link order. Results therefore do not
 //! depend on the number of ranks.
 //!
 //! Nodes have three translations and three rotations. Element forces and
@@ -157,12 +157,12 @@ pub struct Structures {
     pub links: Links,
     /// Translational and rotational mass per node.
     mass: Vec<[f64; 2]>,
-    /// Velocity (3) and confining stress (1) of each link's zone point, from
+    /// Velocity (3) and confining stress (1) of each link's cell point, from
     /// the last gather.
     host: Vec<f64>,
     /// The host motion must be gathered before the next step.
     pub stale: bool,
-    /// Per link of a surface node: the side of its zone along the node's
+    /// Per link of a surface node: the side of its cell along the node's
     /// normal (1 or -1; 0 for lines).
     side: Vec<f64>,
     /// Forces on the nodes from the last evaluation (6 per node), and the
@@ -765,7 +765,7 @@ impl Structures {
     }
 
     /// Place the nodes installed since the last links at the current
-    /// position of their zones' points (the grid has moved since the mesh,
+    /// position of their cells' points (the grid has moved since the mesh,
     /// where the structures and their links are defined).
     pub fn place(&mut self, part: &Part, comm: &dyn Comm) {
         let d = &self.links.data;
@@ -776,8 +776,8 @@ impl Structures {
         let mut p = vec![0.0; 3 * fresh.len()];
         for (i, &n) in fresh.iter().enumerate() {
             let k = self.links.node_link[n] as usize;
-            if d.lzone[k] >= 0 {
-                let z = d.lzone[k] as usize;
+            if d.lcell[k] >= 0 {
+                let z = d.lcell[k] as usize;
                 for (c, &w) in d.lw[8 * k..8 * k + 8].iter().enumerate() {
                     let q = part.point(part.znodes[8 * z + c] as usize);
                     for a in 0..3 {
@@ -888,15 +888,15 @@ impl Structures {
         }
     }
 
-    /// Find the zone of every node of the installed structures: the non-null
-    /// zone with the lowest global index that contains it (over all ranks),
-    /// and the weights of that zone's corners at the node.
+    /// Find the cell of every node of the installed structures: the non-empty
+    /// cell with the lowest global index that contains it (over all ranks),
+    /// and the weights of that cell's corners at the node.
     pub fn find_links(&mut self, part: &Part, zmat: &[i32], ghost_zmat: &[i32], comm: &dyn Comm) {
         let nn = self.nodes.len();
         let want: Vec<usize> = (0..nn).filter(|&n| self.on(n)).collect();
         let mut found = vec![f64::INFINITY; want.len()];
-        if !want.is_empty() && part.zone_count() > 0 {
-            // Zones near the structures, in buckets of a grid.
+        if !want.is_empty() && part.cell_count() > 0 {
+            // Cells near the structures, in buckets of a grid.
             let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
             for &n in &want {
                 for a in 0..3 {
@@ -906,7 +906,7 @@ impl Structures {
             }
             let zbox = |z: usize| {
                 let (mut l, mut h) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-                for &c in part.zone_nodes(z) {
+                for &c in part.cell_nodes(z) {
                     let p = part.point(c as usize);
                     for a in 0..3 {
                         l[a] = l[a].min(p[a]);
@@ -915,7 +915,7 @@ impl Structures {
                 }
                 (l, h)
             };
-            let near: Vec<(usize, [f64; 3], [f64; 3])> = (0..part.zone_count())
+            let near: Vec<(usize, [f64; 3], [f64; 3])> = (0..part.cell_count())
                 .filter(|&z| zmat[z] != 0)
                 .map(|z| {
                     let (l, h) = zbox(z);
@@ -931,14 +931,14 @@ impl Structures {
                         ghi[a] = ghi[a].max(h[a]);
                     }
                 }
-                let cells = (near.len() as f64).cbrt().ceil().max(1.0) as usize;
-                let size = [0, 1, 2].map(|a| ((ghi[a] - glo[a]) / cells as f64).max(1e-300));
-                let cell = |p: f64, a: usize| (((p - glo[a]) / size[a]).floor().max(0.0) as usize).min(cells - 1);
+                let bins = (near.len() as f64).cbrt().ceil().max(1.0) as usize;
+                let size = [0, 1, 2].map(|a| ((ghi[a] - glo[a]) / bins as f64).max(1e-300));
+                let bin = |p: f64, a: usize| (((p - glo[a]) / size[a]).floor().max(0.0) as usize).min(bins - 1);
                 let mut bucket: HashMap<[usize; 3], Vec<usize>> = HashMap::new();
                 for &(z, l, h) in &near {
-                    for i in cell(l[0], 0)..=cell(h[0], 0) {
-                        for j in cell(l[1], 1)..=cell(h[1], 1) {
-                            for k in cell(l[2], 2)..=cell(h[2], 2) {
+                    for i in bin(l[0], 0)..=bin(h[0], 0) {
+                        for j in bin(l[1], 1)..=bin(h[1], 1) {
+                            for k in bin(l[2], 2)..=bin(h[2], 2) {
                                 bucket.entry([i, j, k]).or_default().push(z);
                             }
                         }
@@ -949,10 +949,10 @@ impl Structures {
                     if (0..3).any(|a| p[a] < glo[a] - 1e-9 * (1.0 + glo[a].abs()) || p[a] > ghi[a] + 1e-9 * (1.0 + ghi[a].abs())) {
                         continue;
                     }
-                    let key = [cell(p[0], 0), cell(p[1], 1), cell(p[2], 2)];
+                    let key = [bin(p[0], 0), bin(p[1], 1), bin(p[2], 2)];
                     for &z in bucket.get(&key).into_iter().flatten() {
-                        let g = part.zone_gid[z] as f64;
-                        if g < found[i] && weights(part.zone_type(z), |c| part.point(part.znodes[8 * z + c] as usize), p).is_some() {
+                        let g = part.cell_gid[z] as f64;
+                        if g < found[i] && weights(part.cell_type(z), |c| part.point(part.znodes[8 * z + c] as usize), p).is_some() {
                             found[i] = g;
                         }
                     }
@@ -976,11 +976,11 @@ impl Structures {
             links.node_link[n] = k as i32;
             links.link_node.push(n);
             let p = self.nodes[n].pos;
-            let local = part.zone_gid.binary_search(&gid).ok();
+            let local = part.cell_gid.binary_search(&gid).ok();
             let mut w = [0.0; 8];
             let mut corners = [-1i32; 8];
             if let Some(z) = local {
-                w = weights(part.zone_type(z), |c| part.point(part.znodes[8 * z + c] as usize), p).unwrap_or([0.0; 8]);
+                w = weights(part.cell_type(z), |c| part.point(part.znodes[8 * z + c] as usize), p).unwrap_or([0.0; 8]);
                 corners.copy_from_slice(&part.znodes[8 * z..8 * z + 8]);
             } else if let Some(&g) = ghost_of.get(&gid)
                 && ghost_zmat[g] != 0
@@ -990,12 +990,12 @@ impl Structures {
                     *v = part.local_node(part.ghost_nodes[g][c]).map_or(-1, |l| l as i32);
                 }
             }
-            links.data.lzone.push(local.map_or(-1, |z| z as i32));
+            links.data.lcell.push(local.map_or(-1, |z| z as i32));
             links.data.lw.extend_from_slice(&w);
             let surface = self.props[self.nodes[n].structure].kind.surface();
             links.data.lt.extend(self.nodes[n].tangent.map(|v| if surface { 2.0 * v } else { v }));
             let nc = match local {
-                Some(z) => part.zone_type(z).node_count(),
+                Some(z) => part.cell_type(z).node_count(),
                 None => ghost_of.get(&gid).map_or(0, |&g| part.ghost_type[g].node_count()),
             };
             for c in 0..nc {
@@ -1004,13 +1004,13 @@ impl Structures {
                 }
             }
         }
-        // The side of each surface node's zone along its normal (from the
-        // rank that holds the zone).
+        // The side of each surface node's cell along its normal (from the
+        // rank that holds the cell).
         let mut side = vec![0.0; links.link_node.len()];
         for (k, &n) in links.link_node.iter().enumerate() {
-            if links.data.lzone[k] >= 0 && self.props[self.nodes[n].structure].kind.surface() {
-                let z = links.data.lzone[k] as usize;
-                let c = part.zone_nodes(z);
+            if links.data.lcell[k] >= 0 && self.props[self.nodes[n].structure].kind.surface() {
+                let z = links.data.lcell[k] as usize;
+                let c = part.cell_nodes(z);
                 let mut d = 0.0;
                 for a in 0..3 {
                     let m = c.iter().map(|&q| part.point(q as usize)[a]).sum::<f64>() / c.len() as f64;
@@ -1104,7 +1104,7 @@ impl Structures {
     }
 
     /// Masses of the nodes for static steps (`factor` times the row sums), and
-    /// what each link adds at the grid points of its zone (per unit weight).
+    /// what each link adds at the nodes of its cell (per unit weight).
     pub fn static_masses(&mut self, factor: f64) -> Vec<f64> {
         let rows = self.rows();
         for (n, r) in rows.iter().enumerate() {
@@ -1114,7 +1114,7 @@ impl Structures {
     }
 
     /// Real masses for dynamic steps. Returns, per link, the mass and the
-    /// row sum it adds at the grid points of its zone (per unit weight),
+    /// row sum it adds at the nodes of its cell (per unit weight),
     /// and the largest squared frequency of the free node motions.
     pub fn dynamic_masses(&mut self) -> (Vec<f64>, Vec<f64>, f64) {
         let rows = self.rows();
@@ -1139,9 +1139,9 @@ impl Structures {
         (lm, lr, w2)
     }
 
-    /// Set the motion of the links' zone points (4 per link: velocity and
+    /// Set the motion of the links' cell points (4 per link: velocity and
     /// confining stress, summed over the ranks). On the first gather of a
-    /// stage, nodes start with the velocity of their zone point.
+    /// stage, nodes start with the velocity of their cell point.
     pub fn set_host(&mut self, g: &[f64]) {
         // (Adding zero makes the zeros of all ranks alike.)
         self.host = g.iter().map(|v| v + 0.0).collect();
@@ -1155,7 +1155,7 @@ impl Structures {
     }
 
     /// Element and coupling forces of the step from the velocities over
-    /// `dt`; returns the forces on the links' zones (3 per link).
+    /// `dt`; returns the forces on the links' cells (3 per link).
     pub fn forces(&mut self, dt: f64, gravity: [f64; 3]) -> Vec<f64> {
         let nn = self.nodes.len();
         self.force.fill(0.0);
@@ -1298,7 +1298,7 @@ impl Structures {
             let mut spring = [0.0; 3];
             if p.kind.surface() {
                 // Per unit area: the normal spring along the normal, at most
-                // its tensile strength when it pulls the node towards its zone
+                // its tensile strength when it pulls the node towards its cell
                 // (on side g), and the shear springs in the plane, at most
                 // the cohesion plus the normal spring's compression (or,
                 // without one, the confining stress) times tan(friction).
@@ -1355,7 +1355,7 @@ impl Structures {
             }
             s[SN_FLAGS] = flags as f64;
             self.fmag[n] += norm(spring);
-            // The zone takes the springs' reaction and the node's force in
+            // The cell takes the springs' reaction and the node's force in
             // the rigidly linked directions.
             let fnode = [0, 1, 2].map(|a| self.force[6 * n + a] + spring[a]);
             let fa = dot(fnode, t);
@@ -1376,7 +1376,7 @@ impl Structures {
     }
 
     /// Velocities and displacements of the nodes for the step: rigidly
-    /// linked directions follow the zone points (from the gather after the
+    /// linked directions follow the cell points (from the gather after the
     /// grid update), the others move under their forces with local damping.
     pub fn update(&mut self, dt: f64, damping: f64) {
         let (mut unb, mut app) = (0.0, 0.0);
@@ -1461,8 +1461,8 @@ impl Structures {
         }
     }
 
-    /// The links' forces scaled by `w` (for masses) at the grid points of
-    /// their zones: adds `per_link[k] * w` to `out` (3 per grid point).
+    /// The links' forces scaled by `w` (for masses) at the nodes of
+    /// their cells: adds `per_link[k] * w` to `out` (3 per node).
     pub fn add_at_grid(&self, per_link: &[f64], out: &mut [f64]) {
         let d = &self.links.data;
         for m in 0..d.nodes.len() {
@@ -1518,7 +1518,7 @@ impl Structures {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct StructureStatus {
     pub name: String,
-    /// Elements and nodes, and the nodes linked to zones.
+    /// Elements and nodes, and the nodes linked to cells.
     pub elements: usize,
     pub nodes: usize,
     pub linked: usize,
@@ -1611,10 +1611,10 @@ pub fn reset(state: &mut [f64], nodes: usize, loads: bool) {
     }
 }
 
-/// Weights of a zone's corners at point p (barycentric in the first
-/// tetrahedron of the zone's first overlay that contains it), or none when
-/// p is outside the zone.
-pub fn weights(t: crate::mesh::ZoneType, pos: impl Fn(usize) -> [f64; 3], p: [f64; 3]) -> Option<[f64; 8]> {
+/// Weights of a cell's corners at point p (barycentric in the first
+/// tetrahedron of the cell's first overlay that contains it), or none when
+/// p is outside the cell.
+pub fn weights(t: crate::mesh::CellType, pos: impl Fn(usize) -> [f64; 3], p: [f64; 3]) -> Option<[f64; 8]> {
     let code = t as i32;
     let nt = unsafe { device::ffi::vt_tets_per_overlay(code) };
     for i in 0..nt {

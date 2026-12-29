@@ -11,7 +11,7 @@
 //! Checkpoints keep the script's variables (numbers, strings, booleans and
 //! arrays and maps of them) and its changes, so a restart continues alike.
 
-use crate::model::{Range, ScriptSpec};
+use crate::model::{Region, ScriptSpec};
 use crate::solver::{ScriptAction, Simulation};
 use anyhow::{Context, Result};
 use rhai::{Array, Dynamic, Engine, EvalAltResult, Map, Scope, AST};
@@ -47,15 +47,15 @@ fn with_sim<T>(f: impl FnOnce(&mut Simulation<'static>) -> Result<T>) -> Res<T> 
     f(sim).map_err(|e| format!("{e:#}").into())
 }
 
-/// A range given to a script function, as JSON (checked).
-fn range_json(m: Map) -> Res<serde_json::Value> {
-    let v = serde_json::to_value(Dynamic::from_map(m)).map_err(|e| format!("range: {e}"))?;
-    serde_json::from_value::<Range>(v.clone()).map_err(|e| format!("range: {e}"))?;
+/// A region given to a script function, as JSON (checked).
+fn region_json(m: Map) -> Res<serde_json::Value> {
+    let v = serde_json::to_value(Dynamic::from_map(m)).map_err(|e| format!("region: {e}"))?;
+    serde_json::from_value::<Region>(v.clone()).map_err(|e| format!("region: {e}"))?;
     Ok(v)
 }
 
-fn range(m: Map) -> Res<Range> {
-    serde_json::from_value(range_json(m)?).map_err(|e| format!("range: {e}").into())
+fn region(m: Map) -> Res<Region> {
+    serde_json::from_value(region_json(m)?).map_err(|e| format!("region: {e}").into())
 }
 
 fn floats(v: &[f64]) -> Array {
@@ -180,31 +180,31 @@ fn register(engine: &mut Engine) {
         });
     }
     engine.register_fn("force", |r: Map| {
-        let r = range(r)?;
+        let r = region(r)?;
         with_sim(|s| s.script_force(&r).map(|v| floats(&v)))
     });
     engine.register_fn("stress", |r: Map| {
-        let r = range(r)?;
+        let r = region(r)?;
         with_sim(|s| s.script_stress(&r).map(|v| floats(&v)))
     });
     engine.register_fn("fix", |r: Map, dof: &str| {
-        let range = range_json(r)?;
-        let a = ScriptAction::Fix { range, dof: dof.to_string(), velocity: [0.0; 3] };
+        let region = region_json(r)?;
+        let a = ScriptAction::Fix { region, dof: dof.to_string(), velocity: [0.0; 3] };
         with_sim(|s| s.script_action(a))
     });
     engine.register_fn("fix", |r: Map, dof: &str, v: Array| {
-        let (range, velocity) = (range_json(r)?, vector(v)?);
-        let a = ScriptAction::Fix { range, dof: dof.to_string(), velocity };
+        let (region, velocity) = (region_json(r)?, vector(v)?);
+        let a = ScriptAction::Fix { region, dof: dof.to_string(), velocity };
         with_sim(|s| s.script_action(a))
     });
     engine.register_fn("free", |r: Map, dof: &str| {
-        let range = range_json(r)?;
-        let a = ScriptAction::Free { range, dof: dof.to_string() };
+        let region = region_json(r)?;
+        let a = ScriptAction::Free { region, dof: dof.to_string() };
         with_sim(|s| s.script_action(a))
     });
     engine.register_fn("pressure", |r: Map, value: Dynamic| {
-        let (range, value) = (range_json(r)?, number(&value)?);
-        let a = ScriptAction::Pressure { range, value };
+        let (region, value) = (region_json(r)?, number(&value)?);
+        let a = ScriptAction::Pressure { region, value };
         with_sim(|s| s.script_action(a))
     });
     engine.register_fn("stop", || with_sim(|s| {

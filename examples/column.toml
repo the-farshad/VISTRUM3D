@@ -4,10 +4,10 @@
 title = "Elastic column under gravity"
 
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 10.0]
-zones = [1, 1, 20]
+cells = [1, 1, 20]
 
 [settings]
 gravity = [0.0, 0.0, -9.81]
@@ -27,10 +27,10 @@ points = [[0.0, 0.0, 10.0]]
 name = "gravity"
 assign = [{ material = "soil" }]
 fix = [
-  { range = { z = [0.0, 0.0] }, dof = "xyz" },
-  { range = { x = [0.0, 0.0] }, dof = "x" },
-  { range = { x = [1.0, 1.0] }, dof = "x" },
-  { range = { y = [0.0, 0.0] }, dof = "y" },
-  { range = { y = [1.0, 1.0] }, dof = "y" },
+  { region = { z = [0.0, 0.0] }, dof = "xyz" },
+  { region = { x = [0.0, 0.0] }, dof = "x" },
+  { region = { x = [1.0, 1.0] }, dof = "x" },
+  { region = { y = [0.0, 0.0] }, dof = "y" },
+  { region = { y = [1.0, 1.0] }, dof = "y" },
 ]
 solve = { ratio = 1.0e-6 }

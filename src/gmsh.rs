@@ -1,21 +1,21 @@
 //! Reader for Gmsh ASCII mesh files (MSH 2.2 and 4.1).
 //!
-//! Volume elements become zones; their physical volume names become zone
+//! Volume elements become cells; their physical volume names become cell
 //! groups. Lower-dimensional elements in physical groups (surfaces, curves,
-//! points) become named grid-point sets for boundary conditions. The file is
+//! points) become named node sets for boundary conditions. The file is
 //! read as a stream, so memory use is that of the mesh itself.
 
-use crate::mesh::{Mesh, ZoneType};
+use crate::mesh::{Mesh, CellType};
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
 
-fn zone_type(code: u32) -> Option<ZoneType> {
+fn cell_type(code: u32) -> Option<CellType> {
     match code {
-        4 => Some(ZoneType::Tet),
-        5 => Some(ZoneType::Hex),
-        6 => Some(ZoneType::Wedge),
-        7 => Some(ZoneType::Pyramid),
+        4 => Some(CellType::Tet),
+        5 => Some(CellType::Hex),
+        6 => Some(CellType::Wedge),
+        7 => Some(CellType::Pyramid),
         _ => None,
     }
 }
@@ -107,7 +107,7 @@ impl<R: BufRead> Tokens<R> {
     }
 }
 
-/// Grid-point tags to mesh indices: a table when the tags are dense.
+/// Node tags to mesh indices: a table when the tags are dense.
 enum TagIndex {
     Dense(Vec<u64>),
     Sparse(HashMap<u64, u64>),
@@ -268,7 +268,7 @@ fn parse_stream(r: impl BufRead) -> Result<Mesh> {
                     let total: usize = t.next()?;
                     t.next::<u64>()?;
                     t.next::<u64>()?;
-                    mesh.zone_type.reserve(total);
+                    mesh.cell_type.reserve(total);
                     for _ in 0..nblocks {
                         let dim: u32 = t.next()?;
                         let tag: i64 = t.next()?;
@@ -294,7 +294,7 @@ fn parse_stream(r: impl BufRead) -> Result<Mesh> {
                                 *id = index.get(t.next()?)?;
                             }
                             match group {
-                                Some(g) => mesh.push_zone(zone_type(etype).unwrap(), &ids[..nn], g),
+                                Some(g) => mesh.push_cell(cell_type(etype).unwrap(), &ids[..nn], g),
                                 None => {
                                     for name in &set_names {
                                         sets.entry(name.clone()).or_default().extend(&ids[..nn]);
@@ -331,7 +331,7 @@ fn parse_stream(r: impl BufRead) -> Result<Mesh> {
                                 format!("volume{entity}")
                             };
                             let g = mesh.group_index(&name);
-                            mesh.push_zone(zone_type(etype).unwrap(), &ids[..nn], g);
+                            mesh.push_cell(cell_type(etype).unwrap(), &ids[..nn], g);
                         } else if phys != 0 {
                             sets.entry(phys_name(&names, dim, phys))
                                 .or_default()
@@ -418,9 +418,9 @@ $EndElements
     fn reads_msh41_hex_with_groups() {
         let m = parse(MSH41).unwrap();
         assert_eq!(m.nodes.len(), 8);
-        assert_eq!(m.zone_count(), 1);
-        assert_eq!(m.zone_type[0], ZoneType::Hex);
-        assert_eq!(m.group_names[m.zone_group[0] as usize], "soil");
+        assert_eq!(m.cell_count(), 1);
+        assert_eq!(m.cell_type[0], CellType::Hex);
+        assert_eq!(m.group_names[m.cell_group[0] as usize], "soil");
         assert_eq!(m.node_sets["base"], vec![0, 1, 2, 3]);
     }
 
@@ -428,8 +428,8 @@ $EndElements
     fn reads_msh22_tet() {
         let src = "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n4\n1 0 0 0\n2 1 0 0\n3 0 1 0\n4 0 0 1\n$EndNodes\n$Elements\n1\n1 4 2 7 1 1 2 3 4\n$EndElements\n";
         let m = parse(src).unwrap();
-        assert_eq!(m.zone_count(), 1);
-        assert_eq!(m.zone_type[0], ZoneType::Tet);
+        assert_eq!(m.cell_count(), 1);
+        assert_eq!(m.cell_type[0], CellType::Tet);
         assert_eq!(m.group_names[0], "physical3_7");
     }
 }

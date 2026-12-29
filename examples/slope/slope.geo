@@ -1,7 +1,7 @@
 // 10 m high, 45-degree slope as a plane-strain slice, meshed with Gmsh.
 // Generate the mesh with:  gmsh -3 slope.geo -o slope.msh
 // The cross-section lies in the x-z plane and is extruded 1 m in y with
-// one layer of hexahedral zones.
+// one layer of hexahedral cells.
 lc = 1.0;
 Point(1) = {0, 0, 0, lc};
 Point(2) = {40, 0, 0, lc};

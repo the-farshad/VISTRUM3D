@@ -44,7 +44,7 @@ const INSTRUCTIONS: &str = "VISTRUM3D is an explicit Lagrangian finite-volume so
 geomechanics: soil and rock under gravity, excavation and loading, in stages. Paths are \
 relative to the project directory of this server. Typical use: list_files; model_reference \
 for the model file format (TOML); read_file and write_file for model files; check_model and \
-preview_model (which also counts what a range selects); \
+preview_model (which also counts what a region selects); \
 run_model, which starts a background job; job_status with wait_seconds to follow it; then \
 run_summary, history and result_statistics for the results. Units are any consistent set \
 (the examples use m, kg, s, Pa). Tension is positive, so compressive stresses are negative.";
@@ -380,7 +380,7 @@ fn tools() -> Vec<Value> {
         tool(
             "model_reference",
             "Model file reference",
-            "The format of model files: mesh, settings, zone groups, materials, histories and stages, with an example.",
+            "The format of model files: mesh, settings, cell groups, materials, histories and stages, with an example.",
             json!({}),
             &[],
             true,
@@ -397,7 +397,7 @@ fn tools() -> Vec<Value> {
         tool(
             "check_model",
             "Check model",
-            "Read a model file and its mesh without solving, and report zones, grid points, bounds, groups, grid-point sets, materials and stages, or the error.",
+            "Read a model file and its mesh without solving, and report cells, nodes, bounds, groups, node sets, materials and stages, or the error.",
             json!({ "model": path("Model file path relative to the project.") }),
             &["model"],
             true,
@@ -405,11 +405,11 @@ fn tools() -> Vec<Value> {
         tool(
             "preview_model",
             "Preview model",
-            "Make the stage changes of a model without solving and report the zones and grid points, zone groups, materials, grid-point sets and stages; with a range (as in the model file, for example {\"z\": [0.0, 0.0]}), also how many zones (by centroid) and grid points it selects. Use it to check ranges before running.",
+            "Make the stage changes of a model without solving and report the cells and nodes, cell groups, materials, node sets and stages; with a region (as in the model file, for example {\"z\": [0.0, 0.0]}), also how many cells (by centroid) and nodes it selects. Use it to check regions before running.",
             json!({
                 "model": path("Model file path relative to the project."),
                 "stage": { "type": "integer", "minimum": 0, "description": "Make the changes of this many stages (0: none, only the mesh and its groups; default: all)." },
-                "range": { "type": "object", "description": "A range to count (keys x, y, z, group, set, sphere, cylinder)." },
+                "region": { "type": "object", "description": "A region to count (keys x, y, z, group, set, sphere, cylinder)." },
             }),
             &["model"],
             true,
@@ -458,7 +458,7 @@ fn tools() -> Vec<Value> {
         tool(
             "run_summary",
             "Run summary",
-            "The index of a run result folder (run.json): zones, grid points, groups, materials, and for each stage its steps, final ratio, convergence, result file (relative to the folder) and, for factor-of-safety stages, the factor of safety with every trial.",
+            "The index of a run result folder (run.json): cells, nodes, groups, materials, and for each stage its steps, final ratio, convergence, result file (relative to the folder) and, for factor-of-safety stages, the factor of safety with every trial.",
             json!({ "path": path("Run result folder relative to the project.") }),
             &["path"],
             true,
@@ -477,7 +477,7 @@ fn tools() -> Vec<Value> {
         tool(
             "result_statistics",
             "Result statistics",
-            "Summary of a stage result file: minimum and maximum of every displacement, velocity and stress component (and of vector magnitudes) with where they occur, zone counts per group, material and plastic state, and optionally the values at the grid point and zone nearest to a point.",
+            "Summary of a stage result file: minimum and maximum of every displacement, velocity and stress component (and of vector magnitudes) with where they occur, cell counts per group, material and plastic state, and optionally the values at the node and cell nearest to a point.",
             json!({
                 "file": path("Result file (.vtu or .pvtu) relative to the project: the run folder joined with a stage file from run_summary."),
                 "point": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "Optional [x, y, z] to probe." },
@@ -584,7 +584,7 @@ async fn run_tool(app: &Shared, name: &str, args: &Value) -> Result<Value> {
             let req = crate::server::PreviewRequest {
                 model: string("model")?,
                 stage,
-                range: args.get("range").filter(|r| !r.is_null()).cloned(),
+                region: args.get("region").filter(|r| !r.is_null()).cloned(),
                 ..Default::default()
             };
             app.preview_summary(&req).await

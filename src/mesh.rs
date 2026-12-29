@@ -1,31 +1,31 @@
-//! Unstructured zone mesh: grid points, zones, zone groups, and grid-point sets.
+//! Unstructured cell mesh: nodes, cells, cell groups, and node sets.
 
 use std::collections::BTreeMap;
 
-/// Zone shapes. Node ordering follows VTK and Gmsh.
+/// Cell shapes. Node ordering follows VTK and Gmsh.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
-pub enum ZoneType {
+pub enum CellType {
     Hex = 0,
     Tet = 1,
     Wedge = 2,
     Pyramid = 3,
 }
 
-impl ZoneType {
+impl CellType {
     pub fn node_count(self) -> usize {
         match self {
-            ZoneType::Hex => 8,
-            ZoneType::Tet => 4,
-            ZoneType::Wedge => 6,
-            ZoneType::Pyramid => 5,
+            CellType::Hex => 8,
+            CellType::Tet => 4,
+            CellType::Wedge => 6,
+            CellType::Pyramid => 5,
         }
     }
 
     /// Faces as local node indices (3 or 4 nodes each).
     pub fn faces(self) -> &'static [&'static [usize]] {
         match self {
-            ZoneType::Hex => &[
+            CellType::Hex => &[
                 &[0, 3, 2, 1],
                 &[4, 5, 6, 7],
                 &[0, 1, 5, 4],
@@ -33,15 +33,15 @@ impl ZoneType {
                 &[2, 3, 7, 6],
                 &[3, 0, 4, 7],
             ],
-            ZoneType::Tet => &[&[0, 2, 1], &[0, 1, 3], &[1, 2, 3], &[0, 3, 2]],
-            ZoneType::Wedge => &[
+            CellType::Tet => &[&[0, 2, 1], &[0, 1, 3], &[1, 2, 3], &[0, 3, 2]],
+            CellType::Wedge => &[
                 &[0, 2, 1],
                 &[3, 4, 5],
                 &[0, 1, 4, 3],
                 &[1, 2, 5, 4],
                 &[2, 0, 3, 5],
             ],
-            ZoneType::Pyramid => &[
+            CellType::Pyramid => &[
                 &[0, 3, 2, 1],
                 &[0, 1, 4],
                 &[1, 2, 4],
@@ -54,10 +54,10 @@ impl ZoneType {
     /// VTK cell type code.
     pub fn vtk_code(self) -> u8 {
         match self {
-            ZoneType::Hex => 12,
-            ZoneType::Tet => 10,
-            ZoneType::Wedge => 13,
-            ZoneType::Pyramid => 14,
+            CellType::Hex => 12,
+            CellType::Tet => 10,
+            CellType::Wedge => 13,
+            CellType::Pyramid => 14,
         }
     }
 }
@@ -65,20 +65,20 @@ impl ZoneType {
 #[derive(Clone, Debug, Default)]
 pub struct Mesh {
     pub nodes: Vec<[f64; 3]>,
-    pub zone_type: Vec<ZoneType>,
-    /// Zone node indices, padded to 8 (unused slots repeat the first node).
-    pub zone_nodes: Vec<[u64; 8]>,
-    /// Zone group index into `group_names`.
-    pub zone_group: Vec<u32>,
+    pub cell_type: Vec<CellType>,
+    /// Cell node indices, padded to 8 (unused slots repeat the first node).
+    pub cell_nodes: Vec<[u64; 8]>,
+    /// Cell group index into `group_names`.
+    pub cell_group: Vec<u32>,
     pub group_names: Vec<String>,
-    /// Named grid-point sets (for example Gmsh physical surfaces).
+    /// Named node sets (for example Gmsh physical surfaces).
     pub node_sets: BTreeMap<String, Vec<u64>>,
 }
 
 /// Share of a face's outward area vector carried by each of its nodes. A
 /// quadrilateral is split into triangles along both diagonals (as the two
-/// zone overlays split it), each triangle giving a third to its nodes. The
-/// outward side is the side away from `centroid` (of the zone).
+/// cell overlays split it), each triangle giving a third to its nodes. The
+/// outward side is the side away from `centroid` (of the cell).
 pub fn face_node_areas(pts: &[[f64; 3]], centroid: [f64; 3]) -> Vec<[f64; 3]> {
     let tri = |a: usize, b: usize, c: usize| {
         let (p, q, r) = (pts[a], pts[b], pts[c]);
@@ -126,16 +126,16 @@ pub fn face_node_areas(pts: &[[f64; 3]], centroid: [f64; 3]) -> Vec<[f64; 3]> {
 }
 
 impl Mesh {
-    pub fn zone_count(&self) -> usize {
-        self.zone_type.len()
+    pub fn cell_count(&self) -> usize {
+        self.cell_type.len()
     }
 
-    pub fn zone_node_slice(&self, z: usize) -> &[u64] {
-        &self.zone_nodes[z][..self.zone_type[z].node_count()]
+    pub fn cell_node_slice(&self, z: usize) -> &[u64] {
+        &self.cell_nodes[z][..self.cell_type[z].node_count()]
     }
 
     pub fn centroid(&self, z: usize) -> [f64; 3] {
-        let ids = self.zone_node_slice(z);
+        let ids = self.cell_node_slice(z);
         let mut c = [0.0; 3];
         for &n in ids {
             for a in 0..3 {
@@ -165,17 +165,17 @@ impl Mesh {
         (self.group_names.len() - 1) as u32
     }
 
-    pub fn push_zone(&mut self, t: ZoneType, ids: &[u64], group: u32) {
+    pub fn push_cell(&mut self, t: CellType, ids: &[u64], group: u32) {
         let mut z = [ids[0]; 8];
         z[..ids.len()].copy_from_slice(ids);
-        self.zone_type.push(t);
-        self.zone_nodes.push(z);
-        self.zone_group.push(group);
+        self.cell_type.push(t);
+        self.cell_nodes.push(z);
+        self.cell_group.push(group);
     }
 
-    /// Box of hexahedral zones: `zones` divisions along x, y, z.
-    pub fn brick(origin: [f64; 3], size: [f64; 3], zones: [usize; 3]) -> Mesh {
-        let [nx, ny, nz] = zones;
+    /// Box of hexahedral cells: `cells` divisions along x, y, z.
+    pub fn box_grid(origin: [f64; 3], size: [f64; 3], cells: [usize; 3]) -> Mesh {
+        let [nx, ny, nz] = cells;
         let mut m = Mesh::default();
         let g = m.group_index("default");
         let id = |i: usize, j: usize, k: usize| (i + (nx + 1) * (j + (ny + 1) * k)) as u64;
@@ -203,27 +203,27 @@ impl Mesh {
                         id(i + 1, j + 1, k + 1),
                         id(i, j + 1, k + 1),
                     ];
-                    m.push_zone(ZoneType::Hex, &ids, g);
+                    m.push_cell(CellType::Hex, &ids, g);
                 }
             }
         }
         m
     }
 
-    /// Check zone types and node indices.
+    /// Check cell types and node indices.
     pub fn validate(&self) -> anyhow::Result<()> {
         let nn = self.nodes.len() as u64;
-        for z in 0..self.zone_count() {
-            for &n in self.zone_node_slice(z) {
+        for z in 0..self.cell_count() {
+            for &n in self.cell_node_slice(z) {
                 anyhow::ensure!(
                     n < nn,
-                    "zone {} refers to missing grid point {}",
+                    "cell {} refers to missing node {}",
                     z + 1,
                     n + 1
                 );
             }
         }
-        anyhow::ensure!(self.zone_count() > 0, "the mesh has no zones");
+        anyhow::ensure!(self.cell_count() > 0, "the mesh has no cells");
         Ok(())
     }
 }

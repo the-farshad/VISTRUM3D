@@ -1,4 +1,4 @@
-// Zone and grid-point physics shared by the CPU and GPU solvers.
+// Cell and node physics shared by the CPU and GPU solvers.
 //
 // The same source is compiled as CUDA (through NVRTC) for the GPU and as
 // C++ for the CPU, so both paths run identical arithmetic.
@@ -11,7 +11,7 @@
 #pragma once
 
 // NOINLINE: functions compiled once rather than into every unrolled
-// tetrahedron of every zone shape (on the GPU this keeps the kernel small
+// tetrahedron of every cell shape (on the GPU this keeps the kernel small
 // enough to compile quickly).
 #ifdef __CUDACC__
 #define HD __device__ static inline
@@ -32,25 +32,25 @@
 
 typedef double real;
 
-// Zone types (node ordering follows VTK and Gmsh).
+// Cell types (node ordering follows VTK and Gmsh).
 #define ZT_HEX 0
 #define ZT_TET 1
 #define ZT_WEDGE 2
 #define ZT_PYRAMID 3
 
 // Constitutive models.
-#define M_NULL 0
+#define M_NONE 0
 #define M_ELASTIC 1
 #define M_MOHR 2
-#define M_SOFTENING 3 // Mohr-Coulomb with properties from tables of plastic strain
-#define M_HOEK 4      // generalized Hoek-Brown
-#define M_UBIQUITOUS 5 // Mohr-Coulomb with a weak plane
-#define M_CAMCLAY 6    // modified Cam-clay
-#define M_DRUCKER 7    // Drucker-Prager
-#define M_BURGERS 8    // Burgers creep (optionally with Mohr-Coulomb yield)
-#define M_POWER 9      // power-law creep (optionally with Mohr-Coulomb yield)
-#define M_DOUBLE 10    // double yield: strain-softening Mohr-Coulomb and a volumetric cap
-#define M_FINN 11      // Finn: Mohr-Coulomb that compacts under cyclic shear (Byrne)
+#define M_SOFTENING 3   // Mohr-Coulomb with properties from tables of plastic strain
+#define M_HOEK 4        // generalized Hoek-Brown
+#define M_WEAK_PLANE 5  // Mohr-Coulomb with a weak plane
+#define M_CAMCLAY 6     // modified Cam-clay
+#define M_DRUCKER 7     // Drucker-Prager
+#define M_BURGERS 8     // Burgers creep (optionally with Mohr-Coulomb yield)
+#define M_POWER 9       // power-law creep (optionally with Mohr-Coulomb yield)
+#define M_CAP 10        // Mohr-Coulomb cap: strain-softening Mohr-Coulomb and a volumetric cap
+#define M_BYRNE 11      // Byrne: Mohr-Coulomb that compacts under cyclic shear (Byrne, 1991)
 
 // Material table layout: one row of MAT_STRIDE values per material.
 #define MAT_MODEL 0
@@ -82,7 +82,7 @@ typedef double real;
 #define MAT_HB_MB 21
 #define MAT_HB_S 22
 #define MAT_HB_A 23
-// Ubiquitous joints: unit normal of the plane, its cohesion, tan friction,
+// Weak plane: unit normal of the plane, its cohesion, tan friction,
 // tan dilation and tensile strength (capped at cohesion / tan friction).
 #define MAT_UJ_NX 24
 #define MAT_UJ_NY 25
@@ -121,14 +121,14 @@ typedef double real;
 #define MAT_PW_N 21
 #define MAT_CR_PLASTIC 23
 
-// Double yield: offset of the table of cap pressure against plastic
+// Mohr-Coulomb cap: offset of the table of cap pressure against plastic
 // volumetric strain (compaction positive).
-#define MAT_DY_CAP 20
+#define MAT_CAP_TABLE 20
 
-// Finn: Byrne's constants C1 and C2 (compaction per cycle of shear strain
+// Byrne: the constants C1 and C2 (compaction per cycle of shear strain
 // amplitude g, C1 g exp(-C2 evd / g), at accumulated compaction evd).
-#define MAT_FN_C1 20
-#define MAT_FN_C2 21
+#define MAT_BY_C1 20
+#define MAT_BY_C2 21
 
 #define MAT_CONDUCTIVITY 32
 #define MAT_HEAT_CAPACITY 33
@@ -141,34 +141,34 @@ typedef double real;
 #define MAT_RET_SR 38
 #define MAT_STRIDE 40
 
-// Zone history variables, ZV_STRIDE per zone.
+// Cell history variables, ZV_STRIDE per cell.
 #define ZV_SHEAR 0   // accumulated plastic shear strain
 #define ZV_TENSION 1 // accumulated plastic tensile strain
 #define ZV_PC 2      // Cam-clay: preconsolidation pressure
-#define ZV_VOLUME 3  // Cam-clay: specific volume (0: not yet set); double yield: plastic volumetric strain
+#define ZV_VOLUME 3  // Cam-clay: specific volume (0: not yet set); Mohr-Coulomb cap: plastic volumetric strain
 #define ZV_KELVIN 4  // Burgers: strain of the Kelvin body (xx, yy, zz, xy, yz, zx)
-#define ZV_FN_VOLUME 2  // Finn: accumulated compaction (volumetric strain)
-#define ZV_FN_PEAK 3    // Finn: largest distance of the strain from the last reversal
-#define ZV_FN_STRAIN 4  // Finn: deviatoric strain since the last reversal (xx, yy, zz, xy, yz, zx)
+#define ZV_BY_VOLUME 2  // Byrne: accumulated compaction (volumetric strain)
+#define ZV_BY_PEAK 3    // Byrne: largest distance of the strain from the last reversal
+#define ZV_BY_STRAIN 4  // Byrne: deviatoric strain since the last reversal (xx, yy, zz, xy, yz, zx)
 #define ZV_STRIDE 10
 
-// Zone state bits.
+// Cell state bits.
 #define ST_SHEAR_NOW 1
 #define ST_TENSION_NOW 2
 #define ST_SHEAR_PAST 4
 #define ST_TENSION_PAST 8
-#define ST_JSHEAR_NOW 16 // slip on the weak plane of ubiquitous joints
+#define ST_JSHEAR_NOW 16 // slip on the plane of the weak-plane model
 #define ST_JTENSION_NOW 32
 #define ST_JSHEAR_PAST 64
 #define ST_JTENSION_PAST 128
-#define ST_CAP_NOW 256 // compaction on the volumetric cap of the double-yield model
+#define ST_CAP_NOW 256 // compaction on the volumetric cap of the mohr-coulomb-cap model
 #define ST_CAP_PAST 512
 #define ST_PAST (ST_SHEAR_PAST | ST_TENSION_PAST | ST_JSHEAR_PAST | ST_JTENSION_PAST | ST_CAP_PAST)
 
-#define MAX_TETS 10  // tetrahedra per zone, summed over overlays
-#define ZF_STRIDE 32 // per zone: 8 corners x (fx, fy, fz, |f|)
+#define MAX_TETS 10  // tetrahedra per cell, summed over overlays
+#define ZF_STRIDE 32 // per cell: 8 corners x (fx, fy, fz, |f|)
 
-// Zone shape traits: node count, overlays, tetrahedra per overlay.
+// Cell shape traits: node count, overlays, tetrahedra per overlay.
 template <int TYPE> struct Shape;
 template <> struct Shape<ZT_HEX> { enum { NN = 8, NOV = 2, NT = 5 }; };
 template <> struct Shape<ZT_TET> { enum { NN = 4, NOV = 1, NT = 1 }; };
@@ -179,9 +179,9 @@ HD int zt_overlays(int type) { return type == ZT_TET ? 1 : 2; }
 HD int zt_tets(int type) { return type == ZT_HEX ? 5 : type == ZT_WEDGE ? 3 : type == ZT_PYRAMID ? 2 : 1; }
 HD int zt_nodes(int type) { return type == ZT_HEX ? 8 : type == ZT_WEDGE ? 6 : type == ZT_PYRAMID ? 5 : 4; }
 
-// Local zone node of corner k of tetrahedron t in overlay ov. Called with
-// compile-time arguments in the zone kernel, so the table folds away and the
-// zone arrays stay in registers.
+// Local cell node of corner k of tetrahedron t in overlay ov. Called with
+// compile-time arguments in the cell kernel, so the table folds away and the
+// cell arrays stay in registers.
 HD constexpr int tet_node(int type, int ov, int t, int k) {
     constexpr int T[4][2][5][4] = {
         // Hexahedron: two overlays of five tetrahedra.
@@ -192,7 +192,7 @@ HD constexpr int tet_node(int type, int ov, int t, int k) {
          {{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}}},
         // Wedge: two overlays of three tetrahedra. The overlays split each
         // quadrilateral face along opposite diagonals (like the hexahedron
-        // and pyramid overlays), so neighboring zones load shared faces alike.
+        // and pyramid overlays), so neighboring cells load shared faces alike.
         {{{0, 1, 2, 3}, {1, 2, 3, 4}, {2, 3, 4, 5}, {0, 0, 0, 0}, {0, 0, 0, 0}},
          {{0, 1, 2, 5}, {0, 1, 5, 4}, {0, 3, 4, 5}, {0, 0, 0, 0}, {0, 0, 0, 0}}},
         // Pyramid: two overlays of two tetrahedra.
@@ -228,7 +228,7 @@ HD real tet_gradients(const real p[4][3], real g[4][3]) {
     return fabs(det) / 6.0;
 }
 
-// Load the corner coordinates of tetrahedron t of overlay ov in zone z.
+// Load the corner coordinates of tetrahedron t of overlay ov in cell z.
 HD void load_tet(const real *zp, int type, int ov, int t, real p[4][3]) {
     for (int k = 0; k < 4; k++) {
         int c = tet_node(type, ov, t, k);
@@ -515,11 +515,11 @@ HD int hoek_brown(real s[6], const real de[6], const real *m, real *dks, real *d
     return state;
 }
 
-// Ubiquitous joints: a Mohr-Coulomb matrix with one weak plane (normal
+// Weak plane: a Mohr-Coulomb matrix with one weak plane (normal
 // MAT_UJ_N*) of cohesion, friction, dilation and tensile strength MAT_UJ_*.
 // The matrix is corrected first, then slip and opening on the plane, in a
 // frame with the plane normal as third axis.
-HD int ubiquitous_joint(real s[6], const real de[6], const real *m, real *dks, real *dkt) {
+HD int weak_plane(real s[6], const real de[6], const real *m, real *dks, real *dkt) {
     int state = mohr_coulomb(s, de, m, dks, dkt);
     real K = m[MAT_BULK], G = m[MAT_SHEAR];
     real n[3] = {m[MAT_UJ_NX], m[MAT_UJ_NY], m[MAT_UJ_NZ]};
@@ -684,14 +684,14 @@ HD int power_creep(real s[6], const real de[6], const real *m, real cdt, real *d
     return m[MAT_CR_PLASTIC] > 0.0 ? mc_correct(s, m, dks, dkt) : 0;
 }
 
-// Volumetric cap of the double-yield model: the mean pressure p
+// Volumetric cap of the mohr-coulomb-cap model: the mean pressure p
 // (compression positive) stays at most the cap pressure, which hardens with
-// the plastic volumetric strain (the table at tab + MAT_DY_CAP, from the
-// zone's strain ev at the start of the step). Associated (volumetric) flow;
+// the plastic volumetric strain (the table at tab + MAT_CAP_TABLE, from the
+// cell's strain ev at the start of the step). Associated (volumetric) flow;
 // returns ST_CAP_NOW when the cap yields and its plastic volumetric strain
 // increment in dkv.
 HD int cap_return(real s[6], const real *m, const real *tab, real ev, real *dkv) {
-    real K = m[MAT_BULK], off = m[MAT_DY_CAP];
+    real K = m[MAT_BULK], off = m[MAT_CAP_TABLE];
     real p = -(s[0] + s[1] + s[2]) / 3.0;
     if (p <= table(tab, off, ev, 0.0)) return 0;
     real d = 0.0;
@@ -711,7 +711,7 @@ HD int cap_return(real s[6], const real *m, const real *tab, real ev, real *dkv)
 // MAT_BULK * 1e-6 and MAT_BULK), shear modulus from Poisson's ratio, yield
 // q^2 + M^2 p (p - pc) <= 0 (p mean pressure, compression positive; q von
 // Mises stress) with associated flow and hardening dpc / pc = v dev_p /
-// (lambda - kappa). v and pc are the zone's specific volume and
+// (lambda - kappa). v and pc are the cell's specific volume and
 // preconsolidation pressure at the start of the step. Returns the state
 // bits and the increments of plastic deviatoric strain (dkq) and plastic
 // volumetric strain (dkv, compaction positive).
@@ -752,8 +752,8 @@ HD int cam_clay(real s[6], const real de[6], const real *m, real v, real pc, rea
     return ST_SHEAR_NOW;
 }
 
-// Cam-clay state of a zone that has none yet: preconsolidation pressure at
-// least that of the yield surface through the zone's mean stress, and the
+// Cam-clay state of a cell that has none yet: preconsolidation pressure at
+// least that of the yield surface through the cell's mean stress, and the
 // specific volume of the swelling line through it from the normal
 // consolidation line.
 HD void cam_clay_start(int z, int type, const real *m, const real *zsig, real *zv) {
@@ -782,8 +782,8 @@ NOINLINE int plastic_update(int model, real s[6], const real de[6], const real *
     int state;
     if (model == M_HOEK)
         state = hoek_brown(s, de, m, &eks, &ekt);
-    else if (model == M_UBIQUITOUS)
-        state = ubiquitous_joint(s, de, m, &eks, &ekt);
+    else if (model == M_WEAK_PLANE)
+        state = weak_plane(s, de, m, &eks, &ekt);
     else if (model == M_CAMCLAY)
         state = cam_clay(s, de, m, hist[ZV_VOLUME], hist[ZV_PC], &eks, &ekv);
     else if (model == M_DRUCKER)
@@ -794,7 +794,7 @@ NOINLINE int plastic_update(int model, real s[6], const real de[6], const real *
         state = power_creep(s, de, m, cdt, &eks, &ekt);
     else {
         state = mohr_coulomb(s, de, m, &eks, &ekt);
-        if (model == M_DOUBLE) state |= cap_return(s, m, tab, hist[ZV_VOLUME], &ekv);
+        if (model == M_CAP) state |= cap_return(s, m, tab, hist[ZV_VOLUME], &ekv);
     }
     inc[0] = eks;
     inc[1] = ekt;
@@ -802,18 +802,18 @@ NOINLINE int plastic_update(int model, real s[6], const real de[6], const real *
     return state;
 }
 
-// Pore pressure of a zone: the mean of its grid points' values.
-HD real zone_pore_pressure(int z, int type, const int *znodes, const real *pp) {
+// Pore pressure of a cell: the mean of its nodes' values.
+HD real cell_pore_pressure(int z, int type, const int *znodes, const real *pp) {
     int nn = zt_nodes(type);
     real p = 0.0;
     for (int c = 0; c < nn; c++) p += pp[znodes[8 * (long)z + c]];
     return p / nn;
 }
 
-// Pore pressure acting on the skeleton of a zone (Bishop, with the
-// saturation as effective stress parameter): the mean over its grid points
+// Pore pressure acting on the skeleton of a cell (Bishop, with the
+// saturation as effective stress parameter): the mean over its nodes
 // of p, or S p where p is a suction (negative).
-HD real zone_water_pressure(int z, int type, const int *znodes, const real *pp, const real *sat) {
+HD real cell_water_pressure(int z, int type, const int *znodes, const real *pp, const real *sat) {
     int nn = zt_nodes(type);
     real p = 0.0;
     for (int c = 0; c < nn; c++) {
@@ -823,22 +823,22 @@ HD real zone_water_pressure(int z, int type, const int *znodes, const real *pp, 
     return p / nn;
 }
 
-// One mechanical step for a zone of shape TYPE: strain increments from
-// grid-point velocities, mixed discretization, constitutive update, and
+// One mechanical step for a cell of shape TYPE: strain increments from
+// node velocities, mixed discretization, constitutive update, and
 // corner forces (written to out). Stresses in zsig are effective stresses;
 // the forces come from the total stress, with pore pressure pz (compression
 // positive), plus the viscous stress beta D (strain rate) of
-// stiffness-proportional damping (beta 0: none). hist is the zone's history
+// stiffness-proportional damping (beta 0: none). hist is the cell's history
 // variables;
-// acc receives the zone averages of the plastic shear, tensile and
+// acc receives the cell averages of the plastic shear, tensile and
 // volumetric strain increments, of the volumetric strain increment, and
-// (Burgers creep) of the new strain of the Kelvin body (6) or (Finn) of the
+// (Burgers creep) of the new strain of the Kelvin body (6) or (Byrne) of the
 // strain increment (6). cdt is the creep
 // time step (0: no creep). With large (large strain) the stress of each
 // tetrahedron first turns with its spin W = (L - L^T) / 2 over the step
 // (Jaumann rate): s += (W s - s W) dt.
 template <int TYPE>
-HD int zone_step(int z, const int *znodes, const real *m, int model, const real *tab,
+HD int cell_step(int z, const int *znodes, const real *m, int model, const real *tab,
                  const real *pos, const real *vel, real pz, real beta, real *zsig, real *out,
                  real dt, const real *hist, real acc[10], int large, real eth, real cdt) {
     const int NN = Shape<TYPE>::NN, NOV = Shape<TYPE>::NOV, NT = Shape<TYPE>::NT;
@@ -903,7 +903,7 @@ HD int zone_step(int z, const int *znodes, const real *m, int model, const real 
                 kv += V * inc[2];
                 if (model == M_BURGERS)
                     UNROLL for (int c = 0; c < 6; c++) kel[c] += V * inc[3 + c];
-                if (model == M_FINN)
+                if (model == M_BYRNE)
                     UNROLL for (int c = 0; c < 6; c++) kel[c] += V * de[t][c];
             }
             ev += V * (de[t][0] + de[t][1] + de[t][2]);
@@ -941,48 +941,48 @@ HD int zone_step(int z, const int *znodes, const real *m, int model, const real 
     return state;
 }
 
-// Finn: the deviatoric part of the zone's strain increment de adds to the
+// Byrne: the deviatoric part of the cell's strain increment de adds to the
 // deviatoric strain e since the last reversal, at the distance r = sqrt(2
 // e : e) from it (simple shear gamma_xy: r = gamma). A reversal: r comes
-// back below its largest value, r_max, by more than FINN_BACK of it (so
+// back below its largest value, r_max, by more than BYRNE_BACK of it (so
 // that rounding errors cannot reverse a strain that stays). The half cycle
-// had the amplitude g = r_max / 2 and compacts the zone by half of Byrne's
+// had the amplitude g = r_max / 2 and compacts the cell by half of Byrne's
 // increment per cycle, C1 g exp(-C2 evd / g) (returned; 0 without a
 // reversal); the next half cycle starts at the turning point on the line
 // back from e.
-#define FINN_BACK 0.01
-HD real finn_cycle(const real *m, real *zv, const real de[6]) {
+#define BYRNE_BACK 0.01
+HD real byrne_cycle(const real *m, real *zv, const real de[6]) {
     real mean = (de[0] + de[1] + de[2]) / 3.0;
-    real *e = zv + ZV_FN_STRAIN;
+    real *e = zv + ZV_BY_STRAIN;
     real ee = 0.0;
     for (int c = 0; c < 6; c++) {
         e[c] += c < 3 ? de[c] - mean : de[c];
         ee += (c < 3 ? 1.0 : 2.0) * e[c] * e[c];
     }
-    real r = sqrt(2.0 * ee), top = zv[ZV_FN_PEAK];
-    if (r >= (1.0 - FINN_BACK) * top) {
-        zv[ZV_FN_PEAK] = fmax(r, top);
+    real r = sqrt(2.0 * ee), top = zv[ZV_BY_PEAK];
+    if (r >= (1.0 - BYRNE_BACK) * top) {
+        zv[ZV_BY_PEAK] = fmax(r, top);
         return 0.0;
     }
-    real g = 0.5 * top, evd = zv[ZV_FN_VOLUME];
-    real inc = 0.5 * m[MAT_FN_C1] * g * exp_q(-m[MAT_FN_C2] * evd / g);
-    zv[ZV_FN_VOLUME] = evd + inc;
+    real g = 0.5 * top, evd = zv[ZV_BY_VOLUME];
+    real inc = 0.5 * m[MAT_BY_C1] * g * exp_q(-m[MAT_BY_C2] * evd / g);
+    zv[ZV_BY_VOLUME] = evd + inc;
     real back = r > 0.0 ? 1.0 - top / r : 0.0;
     for (int c = 0; c < 6; c++) e[c] *= back;
-    zv[ZV_FN_PEAK] = top - r;
+    zv[ZV_BY_PEAK] = top - r;
     return inc;
 }
 
-// pp: grid-point pore pressures, or null for a model without pore water;
+// pp: node pore pressures, or null for a model without pore water;
 // beta: stiffness-proportional damping (0: none); large: large strain (see
-// zone_step); temp: grid-point temperatures, or null for a model without
-// thermal expansion, and ztemp the zone temperatures the stresses last saw
-// (the change strains the zone by the expansion coefficient times it); cdt:
+// cell_step); temp: node temperatures, or null for a model without
+// thermal expansion, and ztemp the cell temperatures the stresses last saw
+// (the change strains the cell by the expansion coefficient times it); cdt:
 // the creep time step (0: creep models respond elastically); dynamic: a
-// dynamic stage, whose steps are real time (only there do Finn materials
+// dynamic stage, whose steps are real time (only there do Byrne materials
 // count cycles of shear strain: the steps of a static solution are no
 // loading history).
-HD void zone_update(int z, const int *ztype, const int *znodes, const int *zmat,
+HD void cell_update(int z, const int *ztype, const int *znodes, const int *zmat,
                     const real *mat, const real *tab, const real *pos, const real *vel,
                     const real *pp, real beta, real *zsig, int *zstate, real *zvar, real *zf,
                     real dt, int large, int dynamic, const real *temp, real *ztemp, real cdt,
@@ -992,16 +992,16 @@ HD void zone_update(int z, const int *ztype, const int *znodes, const int *zmat,
     const real *m = mat + zmat[z] * MAT_STRIDE;
     int model = (int)m[MAT_MODEL];
     int past = zstate[z] & ST_PAST;
-    if (model == M_NULL) {
+    if (model == M_NONE) {
         zstate[z] = past;
-        // (A zone filled later starts from the temperature it has then.)
-        if (temp) ztemp[z] = zone_pore_pressure(z, ztype[z], znodes, temp);
+        // (A cell filled later starts from the temperature it has then.)
+        if (temp) ztemp[z] = cell_pore_pressure(z, ztype[z], znodes, temp);
         return;
     }
     real *zv = zvar + (long)z * ZV_STRIDE;
     real row[MAT_STRIDE];
-    if (model == M_SOFTENING || model == M_DOUBLE) {
-        // Properties at the zone's accumulated plastic strains.
+    if (model == M_SOFTENING || model == M_CAP) {
+        // Properties at the cell's accumulated plastic strains.
         for (int k = 0; k < MAT_STRIDE; k++) row[k] = m[k];
         row[MAT_COHESION] = table(tab, m[MAT_TAB_COHESION], zv[ZV_SHEAR], m[MAT_COHESION]);
         row[MAT_FRICTION] = table(tab, m[MAT_TAB_FRICTION], zv[ZV_SHEAR], m[MAT_FRICTION]);
@@ -1012,38 +1012,38 @@ HD void zone_update(int z, const int *ztype, const int *znodes, const int *zmat,
         if (model == M_SOFTENING) model = M_MOHR;
     }
     if (model == M_CAMCLAY && zv[ZV_VOLUME] == 0.0) cam_clay_start(z, ztype[z], m, zsig, zv);
-    real pz = pp ? zone_water_pressure(z, ztype[z], znodes, pp, sat) : 0.0;
+    real pz = pp ? cell_water_pressure(z, ztype[z], znodes, pp, sat) : 0.0;
     real eth = 0.0;
     if (temp) {
-        real tz = zone_pore_pressure(z, ztype[z], znodes, temp);
+        real tz = cell_pore_pressure(z, ztype[z], znodes, temp);
         eth = m[MAT_EXPANSION] * (tz - ztemp[z]);
         ztemp[z] = tz;
     }
     int state;
     real acc[10];
     switch (ztype[z]) {
-    case ZT_HEX: state = zone_step<ZT_HEX>(z, znodes, m, model, tab, pos, vel, pz, beta, zsig, out, dt, zv, acc, large, eth, cdt); break;
-    case ZT_TET: state = zone_step<ZT_TET>(z, znodes, m, model, tab, pos, vel, pz, beta, zsig, out, dt, zv, acc, large, eth, cdt); break;
-    case ZT_WEDGE: state = zone_step<ZT_WEDGE>(z, znodes, m, model, tab, pos, vel, pz, beta, zsig, out, dt, zv, acc, large, eth, cdt); break;
-    default: state = zone_step<ZT_PYRAMID>(z, znodes, m, model, tab, pos, vel, pz, beta, zsig, out, dt, zv, acc, large, eth, cdt); break;
+    case ZT_HEX: state = cell_step<ZT_HEX>(z, znodes, m, model, tab, pos, vel, pz, beta, zsig, out, dt, zv, acc, large, eth, cdt); break;
+    case ZT_TET: state = cell_step<ZT_TET>(z, znodes, m, model, tab, pos, vel, pz, beta, zsig, out, dt, zv, acc, large, eth, cdt); break;
+    case ZT_WEDGE: state = cell_step<ZT_WEDGE>(z, znodes, m, model, tab, pos, vel, pz, beta, zsig, out, dt, zv, acc, large, eth, cdt); break;
+    default: state = cell_step<ZT_PYRAMID>(z, znodes, m, model, tab, pos, vel, pz, beta, zsig, out, dt, zv, acc, large, eth, cdt); break;
     }
     zv[ZV_SHEAR] += acc[0];
     zv[ZV_TENSION] += acc[1];
     if (model == M_BURGERS)
         for (int c = 0; c < 6; c++) zv[ZV_KELVIN + c] = acc[4 + c];
-    if (model == M_DOUBLE) {
+    if (model == M_CAP) {
         zv[ZV_VOLUME] += acc[2];
-        zv[ZV_PC] = table(tab, m[MAT_DY_CAP], zv[ZV_VOLUME], 0.0);
+        zv[ZV_PC] = table(tab, m[MAT_CAP_TABLE], zv[ZV_VOLUME], 0.0);
     }
     if (model == M_CAMCLAY) {
         real v = zv[ZV_VOLUME];
         zv[ZV_PC] *= exp_q(v * acc[2] / (m[MAT_CC_LAMBDA] - m[MAT_CC_KAPPA]));
         zv[ZV_VOLUME] = v * (1.0 + acc[3]);
     }
-    if (model == M_FINN && dynamic) {
-        // The compaction strains the zone like a cooling, a third in each
+    if (model == M_BYRNE && dynamic) {
+        // The compaction strains the cell like a cooling, a third in each
         // direction: at constant volume the mean stress falls by K inc.
-        real inc = finn_cycle(m, zv, acc + 4);
+        real inc = byrne_cycle(m, zv, acc + 4);
         int nt = zt_overlays(ztype[z]) * zt_tets(ztype[z]);
         for (int t = 0; t < nt && inc > 0.0; t++)
             for (int c = 0; c < 3; c++) zsig[((long)z * MAX_TETS + t) * 6 + c] += m[MAT_BULK] * inc;
@@ -1056,13 +1056,13 @@ HD void zone_update(int z, const int *ztype, const int *znodes, const int *zmat,
     zstate[z] = past | state;
 }
 
-// Fluid flow. Grid points carry the pore pressure p and the saturation s.
+// Fluid flow. Nodes carry the pore pressure p and the saturation s.
 // Darcy's law in each tetrahedron, q = -k (grad p - rho_w g), gives each
 // corner the inflow V grad N . q (volume per unit time). Upstream weighting
 // of the relative permeability kr = s^2 (3 - 2 s) (or that of the
 // material's retention curve): the corners that give water give kr of
 // their own saturation times their share, and the corners that receive
-// share what is given, so a dry grid point gives nothing and each
+// share what is given, so a dry node gives nothing and each
 // tetrahedron conserves the water. Inflows go to out[4c], their magnitudes
 // to out[4c + 3] (for the flow ratio), and the corner's conductance with
 // the relative permeability that weights its flow to out[4c + 1] (the
@@ -1091,14 +1091,14 @@ HD real vg_permeability(real se, real n) {
     return sqrt(se) * t * t;
 }
 
-HD void zone_flow(int z, const int *ztype, const int *znodes, const int *zmat,
+HD void cell_flow(int z, const int *ztype, const int *znodes, const int *zmat,
                   const real *mat, const real *pos, const real *pp, const real *sat,
                   real wx, real wy, real wz, real *zf) {
     real *o = zf + (long)z * ZF_STRIDE;
     for (int k = 0; k < ZF_STRIDE; k++) o[k] = 0.0;
     const real *m = mat + zmat[z] * MAT_STRIDE;
     real k = m[MAT_MOBILITY];
-    if ((int)m[MAT_MODEL] == M_NULL || k <= 0.0) return;
+    if ((int)m[MAT_MODEL] == M_NONE || k <= 0.0) return;
     int type = ztype[z];
     int nn = zt_nodes(type), nov = zt_overlays(type), nt = zt_tets(type);
     real zp[8][3], zpp[8], kr[8];
@@ -1146,14 +1146,14 @@ HD void zone_flow(int z, const int *ztype, const int *znodes, const int *zmat,
 
 // Per-corner flow conductance (the absolute row sums of the conductance
 // matrix, for the time step), pore volume, and the largest inflow or
-// outflow that the weight of the water (w = rho_w g) can drive, of zone z:
+// outflow that the weight of the water (w = rho_w g) can drive, of cell z:
 // out[4c], out[4c + 1] and out[4c + 2].
-HD void zone_fluid(int z, const int *ztype, const int *znodes, const int *zmat,
+HD void cell_fluid(int z, const int *ztype, const int *znodes, const int *zmat,
                    const real *mat, const real *pos, real wx, real wy, real wz, real *out) {
     real *o = out + (long)z * ZF_STRIDE;
     for (int k = 0; k < ZF_STRIDE; k++) o[k] = 0.0;
     const real *m = mat + zmat[z] * MAT_STRIDE;
-    if ((int)m[MAT_MODEL] == M_NULL) return;
+    if ((int)m[MAT_MODEL] == M_NONE) return;
     int type = ztype[z];
     int nn = zt_nodes(type), nov = zt_overlays(type), nt = zt_tets(type);
     real zp[8][3];
@@ -1177,15 +1177,15 @@ HD void zone_fluid(int z, const int *ztype, const int *znodes, const int *zmat,
         }
 }
 
-// Volume of water the skeleton of zone z expels in a mechanical step
-// (velocities vel, step dt): minus the zone's volumetric strain increment
+// Volume of water the skeleton of cell z expels in a mechanical step
+// (velocities vel, step dt): minus the cell's volumetric strain increment
 // times each corner's volume share, into out[4c] (magnitude out[4c + 3]).
-HD void zone_volume(int z, const int *ztype, const int *znodes, const int *zmat,
+HD void cell_volume(int z, const int *ztype, const int *znodes, const int *zmat,
                     const real *mat, const real *pos, const real *vel, real dt, real *zf) {
     real *o = zf + (long)z * ZF_STRIDE;
     for (int k = 0; k < ZF_STRIDE; k++) o[k] = 0.0;
     const real *m = mat + zmat[z] * MAT_STRIDE;
-    if ((int)m[MAT_MODEL] == M_NULL) return;
+    if ((int)m[MAT_MODEL] == M_NONE) return;
     int type = ztype[z];
     int nn = zt_nodes(type), nov = zt_overlays(type), nt = zt_tets(type);
     real zp[8][3], zv[8][3];
@@ -1221,13 +1221,13 @@ HD void zone_volume(int z, const int *ztype, const int *znodes, const int *zmat,
 // Heat conduction (Fourier's law) in each tetrahedron, q = -k grad T: the
 // heat flowing into each corner, V grad N . (-q), goes to out[4c], its
 // magnitude to out[4c + 3] (for the heat ratio).
-HD void zone_heat(int z, const int *ztype, const int *znodes, const int *zmat, const real *mat,
+HD void cell_heat(int z, const int *ztype, const int *znodes, const int *zmat, const real *mat,
                   const real *pos, const real *temp, real *zf) {
     real *o = zf + (long)z * ZF_STRIDE;
     for (int k = 0; k < ZF_STRIDE; k++) o[k] = 0.0;
     const real *m = mat + zmat[z] * MAT_STRIDE;
     real k = m[MAT_CONDUCTIVITY];
-    if ((int)m[MAT_MODEL] == M_NULL || k <= 0.0) return;
+    if ((int)m[MAT_MODEL] == M_NONE || k <= 0.0) return;
     int type = ztype[z];
     int nn = zt_nodes(type), nov = zt_overlays(type), nt = zt_tets(type);
     real zp[8][3], zt[8];
@@ -1256,14 +1256,14 @@ HD void zone_heat(int z, const int *ztype, const int *znodes, const int *zmat, c
 }
 
 // Per-corner heat conductance (the absolute row sums of the conductance
-// matrix, for the time step), heat capacity and volume of zone z: out[4c],
+// matrix, for the time step), heat capacity and volume of cell z: out[4c],
 // out[4c + 1] and out[4c + 2].
-HD void zone_heat_capacity(int z, const int *ztype, const int *znodes, const int *zmat,
+HD void cell_heat_capacity(int z, const int *ztype, const int *znodes, const int *zmat,
                            const real *mat, const real *pos, real *out) {
     real *o = out + (long)z * ZF_STRIDE;
     for (int k = 0; k < ZF_STRIDE; k++) o[k] = 0.0;
     const real *m = mat + zmat[z] * MAT_STRIDE;
-    if ((int)m[MAT_MODEL] == M_NULL) return;
+    if ((int)m[MAT_MODEL] == M_NONE) return;
     real k = m[MAT_CONDUCTIVITY], cap = m[MAT_HEAT_CAPACITY];
     int type = ztype[z];
     int nn = zt_nodes(type), nov = zt_overlays(type), nt = zt_tets(type);
@@ -1290,12 +1290,12 @@ HD void zone_heat_capacity(int z, const int *ztype, const int *znodes, const int
 HD void node_flow_q(long n, real *pp, real *sat, real Q, real D, real a, real b, int pf,
                     const real *ret, int steady, real *u);
 
-// Temperature of grid point n from its heat sum: the conduction inflow
+// Temperature of node n from its heat sum: the conduction inflow
 // fsum[4n], the applied heat qext[n] (fluxes and sources) and convection
 // hconv[n] (tinf[n] - T). T changes by ta[n] times that (dt / heat
 // capacity, or a local pseudo step in steady state); fixed (tfix) and
-// non-conducting (ta 0) grid points keep theirs. unb[n] is the net heat
-// where the grid point is free, fsum[4n + 3] adds the applied magnitudes.
+// non-conducting (ta 0) nodes keep theirs. unb[n] is the net heat
+// where the node is free, fsum[4n + 3] adds the applied magnitudes.
 // With tw (null: none), the pore water feels the temperature change:
 // the water tw[n] dT expands into the pores without draining (as an
 // undrained step of node_flow with ua, ub, pfix and ret).
@@ -1334,11 +1334,11 @@ HD real ret_saturation(real p, const real *r, real *dsdp) {
     return r[2] + (1.0 - r[2]) * se;
 }
 
-// Grid point n with a retention curve (r: alpha, n, Sr, smallest effective
+// Node n with a retention curve (r: alpha, n, Sr, smallest effective
 // saturation): a transient step changes the water per unit pore volume,
 // w = S(p) (1 + p / K), by b Q (K = a / b, the water's bulk modulus), solved
-// for p by Newton's method; a steady-state step moves p by Q over the grid
-// point's conductance with relative permeability D (or by a Q without it)
+// for p by Newton's method; a steady-state step moves p by Q over the
+// node's conductance with relative permeability D (or by a Q without it)
 // and takes the saturation of the curve.
 HD void node_flow_unsaturated(long n, real *pp, real *sat, real Q, real a, real b, real D,
                               const real *r, int steady, bool seep, real *u) {
@@ -1365,12 +1365,12 @@ HD void node_flow_unsaturated(long n, real *pp, real *sat, real Q, real a, real 
     *u = fabs(Q);
 }
 
-// Pore pressure and saturation of grid point n from its net inflow Q
+// Pore pressure and saturation of node n from its net inflow Q
 // (fsum[4n], plus the source qsrc[n] of wells and recharge unless qsrc is
 // null): the pore pressure changes by a Q while saturated, the saturation
 // by b Q while the pore pressure is 0 (a = dt / storage, b = dt / pore
 // volume); with a retention curve (ret[4n] > 0, ret null: none) see
-// node_flow_unsaturated. unb[n] is |Q| where the grid point is not held.
+// node_flow_unsaturated. unb[n] is |Q| where the node is not held.
 HD void node_flow(long n, real *pp, real *sat, const real *fsum, const real *fa,
                   const real *fb, const int *pfix, real *unb, const real *qsrc,
                   const real *ret, int steady) {
@@ -1378,7 +1378,7 @@ HD void node_flow(long n, real *pp, real *sat, const real *fsum, const real *fa,
     node_flow_q(n, pp, sat, Q, fsum[4 * n + 1], fa[n], fb[n], pfix[n], ret, steady, unb + n);
 }
 
-// The update of node_flow from the inflow Q (D: the grid point's
+// The update of node_flow from the inflow Q (D: the node's
 // conductance with relative permeability), with |Q| to *u.
 HD void node_flow_q(long n, real *pp, real *sat, real Q, real D, real a, real b, int pf,
                     const real *ret, int steady, real *u) {
@@ -1422,16 +1422,16 @@ HD void sym_mul(const real *d, const real *v, real *out) {
     out[2] = d[5] * v[0] + d[4] * v[1] + d[2] * v[2];
 }
 
-// Dynamic forces at grid point n, added to its force sum: mass-proportional
-// damping ra m v; on a quiet boundary with an input, the force qin (twice
+// Dynamic forces at node n, added to its force sum: mass-proportional
+// damping ra m v; on an absorbing boundary with an input, the force qin (twice
 // the dashpots of its faces times the input velocity) scaled by motion
 // qmot (the dashpots themselves act in node_update); and a load fdyn scaled
 // by motion fmot (motions -1: none; mval their values). Free field
-// (ffl[n] >= 0): the grid point lies between levels ffl[n] and ffl[n] + 1
+// (ffl[n] >= 0): the node lies between levels ffl[n] and ffl[n] + 1
 // of a free-field column (at fraction ffw[n]), whose values at the levels
 // follow the motions in mval from ffo on (FF_STRIDE per level: lateral and
 // vertical total stress, shear stresses xz and yz, and the velocity over
-// the step); the column's stresses act on the grid point's side faces
+// the step); the column's stresses act on the node's side faces
 // (area vector ffa) and its velocity through their dashpots (matrix ffd,
 // see node_update).
 #define FF_STRIDE 7
@@ -1467,23 +1467,23 @@ HD void node_dynamic(long n, real *fsum, const real *vel, const real *mass, real
 }
 
 // Per-corner scaled masses (one per direction, for a unit time step) and
-// volume share of zone z: out[4*c + a] = mass of direction a, out[4*c + 3] =
+// volume share of cell z: out[4*c + a] = mass of direction a, out[4*c + 3] =
 // volume. The mass is mass_factor times the exact row sum of absolute
 // stiffness entries of each tetrahedron (Gershgorin bound on the stiffness,
 // which the volumetric averaging of the mixed discretization only lowers).
 // kw: bulk modulus of the pore water in undrained steps (stiffening the
-// zone by kw / porosity), else 0. zs (large strain, else null): a bound on
-// each zone's stress magnitude, for the stiffness of the stress as the grid
+// cell by kw / porosity), else 0. zs (large strain, else null): a bound on
+// each cell's stress magnitude, for the stiffness of the stress as the grid
 // moves: three times V |grad Na| |grad Nb| |s| per direction, for the
 // initial-stress stiffness V grad Na . s grad Nb, the turn of the stress
 // with the spin (at most 2 |s|) and the change of the area vectors.
-HD void zone_mass(int z, const int *ztype, const int *znodes, const int *zmat,
+HD void cell_mass(int z, const int *ztype, const int *znodes, const int *zmat,
                   const real *mat, const real *pos, real mass_factor, real kw, const real *zs,
                   real *out) {
     real *o = out + (long)z * ZF_STRIDE;
     for (int k = 0; k < ZF_STRIDE; k++) o[k] = 0.0;
     const real *m = mat + zmat[z] * MAT_STRIDE;
-    if ((int)m[MAT_MODEL] == M_NULL) return;
+    if ((int)m[MAT_MODEL] == M_NONE) return;
     int type = ztype[z];
     int nn = zt_nodes(type), nov = zt_overlays(type), nt = zt_tets(type);
     real zp[8][3];
@@ -1516,10 +1516,10 @@ HD void zone_mass(int z, const int *ztype, const int *znodes, const int *zmat,
         }
 }
 
-// A bound on the total stress magnitude of zone z: the largest Frobenius
+// A bound on the total stress magnitude of cell z: the largest Frobenius
 // norm of its tetrahedra's effective stresses plus sqrt(3) times its pore
 // pressure (pp null: none).
-HD real zone_stress_norm(int z, const int *ztype, const int *znodes, const real *zsig,
+HD real cell_stress_norm(int z, const int *ztype, const int *znodes, const real *zsig,
                          const real *pp) {
     real m = 0.0;
     for (int t = 0; t < MAX_TETS; t++) {
@@ -1528,11 +1528,11 @@ HD real zone_stress_norm(int z, const int *ztype, const int *znodes, const real 
                       2.0 * (s[3] * s[3] + s[4] * s[4] + s[5] * s[5]));
         m = f > m ? f : m;
     }
-    if (pp) m += sqrt(3.0) * fabs(zone_pore_pressure(z, ztype[z], znodes, pp));
+    if (pp) m += sqrt(3.0) * fabs(cell_pore_pressure(z, ztype[z], znodes, pp));
     return m;
 }
 
-// Sum the corner forces of the zones around grid point n, plus external force.
+// Sum the corner forces of the cells around node n, plus external force.
 // fsum[4n..4n+4] = (fx, fy, fz, sum of force magnitudes).
 // fext may be null (no external forces, as in fluid flow).
 HD void node_gather(long n, const long long *off, const long long *adj, const real *zf,
@@ -1545,7 +1545,7 @@ HD void node_gather(long n, const long long *off, const long long *adj, const re
     }
     real mag = sqrt(fx * fx + fy * fy + fz * fz);
     for (long long k = off[n]; k < off[n + 1]; k++) {
-        const real *c = zf + adj[k] * 4; // adj = zone * 8 + corner
+        const real *c = zf + adj[k] * 4; // adj = cell * 8 + corner
         fx += c[0];
         fy += c[1];
         fz += c[2];
@@ -1557,8 +1557,8 @@ HD void node_gather(long n, const long long *off, const long long *adj, const re
     fsum[4 * n + 3] = mag;
 }
 
-// Total at shared grid point i of `nodes`: the external force plus the
-// zone-corner forces in global zone order (src >= 0: local corner, from zf;
+// Total at shared node i of `nodes`: the external force plus the
+// cell-corner forces in global cell order (src >= 0: local corner, from zf;
 // src < 0: received corner -(src + 1), from buf), with the same arithmetic as
 // node_gather, so every rank gets bitwise the same total.
 HD void node_combine(long i, const int *nodes, const int *off, const long long *src,
@@ -1584,7 +1584,7 @@ HD void node_combine(long i, const int *nodes, const int *off, const long long *
     fsum[4 * n + 3] = mag;
 }
 
-// Interfaces: pairs of grid-point copies (i on the first side, j on the
+// Interfaces: pairs of node copies (i on the first side, j on the
 // second) joined by springs. Per pair: geom = unit normal from the first
 // side to the second and area; prop = IP_* properties; ivar = IV_* state.
 #define IP_KN 0      // normal stiffness (stress per relative displacement)
@@ -1659,7 +1659,7 @@ HD void interface_pair(long k, const int *pairs, const real *geom, const real *p
     s[IV_STATE] = (real)st;
 }
 
-// Add the interface forces at grid point nodes[m]: entries ent[off[m]..
+// Add the interface forces at node nodes[m]: entries ent[off[m]..
 // off[m + 1]] are 2 * pair + side (side 1: the pair's second copy, which
 // takes the opposite force), in pair order.
 HD void interface_node(long m, const int *nodes, const int *off, const int *ent,
@@ -1675,14 +1675,14 @@ HD void interface_node(long m, const int *nodes, const int *off, const int *ent,
     }
 }
 
-// Structural links: a node of a structural element inside zone lzone[k]
-// (local zone of this rank; -1: another rank's) at the point with weights
-// lw[8k..8k+8] of the zone corners. out[4k..4k+3] = velocity of that
+// Structural links: a node of a structural element inside cell lcell[k]
+// (local cell of this rank; -1: another rank's) at the point with weights
+// lw[8k..8k+8] of the cell corners. out[4k..4k+3] = velocity of that
 // point, out[4k+3] = the effective confining stress (compression
-// positive, from the mean of the zone's tetrahedron stresses): normal to
+// positive, from the mean of the cell's tetrahedron stresses): normal to
 // the element's tangent lt[3k..3k+3] (a unit vector: lines), or on the
 // plane of the element (lt twice its unit normal: surfaces).
-HD void link_gather(long k, const int *lzone, const real *lw, const real *lt,
+HD void link_gather(long k, const int *lcell, const real *lw, const real *lt,
                     const int *ztype, const int *znodes, const real *vel, const real *zsig,
                     real *out) {
     real *o = out + 4 * k;
@@ -1690,7 +1690,7 @@ HD void link_gather(long k, const int *lzone, const real *lw, const real *lt,
     o[1] = 0.0;
     o[2] = 0.0;
     o[3] = 0.0;
-    long z = lzone[k];
+    long z = lcell[k];
     if (z < 0) return;
     for (int c = 0; c < 8; c++) {
         real w = lw[8 * k + c];
@@ -1711,8 +1711,8 @@ HD void link_gather(long k, const int *lzone, const real *lw, const real *lt,
     o[3] = tt > 2.0 ? -tst / tt : -0.5 * (s[0] + s[1] + s[2] - tst);
 }
 
-// Add the forces of the structural links at grid point nodes[m]: entries
-// off[m]..off[m + 1] give the link (ent) and the weight of the grid point
+// Add the forces of the structural links at node nodes[m]: entries
+// off[m]..off[m + 1] give the link (ent) and the weight of the node
 // (ew), in link order; lforce holds 3 per link.
 HD void link_node(long m, const int *nodes, const int *off, const int *ent, const real *ew,
                   const real *lforce, real *fsum) {
@@ -1727,7 +1727,7 @@ HD void link_node(long m, const int *nodes, const int *off, const int *ent, cons
     }
 }
 
-// Contacts: out[4m..4m+3] = velocity of grid point nodes[m], out[4m+3] its
+// Contacts: out[4m..4m+3] = velocity of node nodes[m], out[4m+3] its
 // pore pressure (pp: or null).
 HD void node_pick(long m, const int *nodes, const real *vel, const real *pp, real *out) {
     long n = nodes[m];
@@ -1740,17 +1740,17 @@ HD void node_pick(long m, const int *nodes, const real *vel, const real *pp, rea
 
 // Velocity and displacement update with local damping.
 // fix bits: 1 = x, 2 = y, 4 = z (velocity prescribed as vfix). pos: the
-// coordinates, moved with the grid points in large strain (null: small
+// coordinates, moved with the nodes in large strain (null: small
 // strain).
 // unb[n] = magnitude of the unbalanced force on free components.
-// vmot, mval: motion of each grid point's prescribed velocity (-1: none)
-// and the motions' current values, or null. qd: per grid point the
-// symmetric matrix D (xx, yy, zz, xy, yz, zx) of the dashpots of its quiet
+// vmot, mval: motion of each node's prescribed velocity (-1: none)
+// and the motions' current values, or null. qd: per node the
+// symmetric matrix D (xx, yy, zz, xy, yz, zx) of the dashpots of its absorbing
 // boundary faces (each face's area share a, normal n: normal impedance
 // a n n^T plus shear impedance a (I - n n^T)), or null; the dashpots act at
 // the time level of the velocities, (m / dt + D / 2) v_new = (m / dt - D / 2)
 // v_old + F, which is stable for any impedance. Fixed components of such
-// grid points keep their prescribed velocities.
+// nodes keep their prescribed velocities.
 HD void node_update(long n, real *vel, real *disp, const real *fsum, const real *mass,
                     const int *fix, const real *vfix, const int *vmot, const real *mval,
                     const real *qd, real dt, real alpha, real *unb, real *pos) {

@@ -3,7 +3,7 @@
 //!
 //! A path is a list of keys and array indices from the top of the file,
 //! such as `["stage", 0, "fix"]`. Values are TOML values in text, such as
-//! `{ range = { z = [0.0, 0.0] }, dof = "xyz" }`. Tables created at the top
+//! `{ region = { z = [0.0, 0.0] }, dof = "xyz" }`. Tables created at the top
 //! of the file are written as sections (`[settings]`, `[[stage]]`), deeper
 //! ones inline.
 
@@ -277,10 +277,10 @@ mod tests {
 
     const MODEL: &str = r#"# A column
 [mesh]
-type = "brick"
+type = "box"
 origin = [0.0, 0.0, 0.0]
 size = [1.0, 1.0, 10.0]
-zones = [1, 1, 20]   # one column
+cells = [1, 1, 20]   # one column
 
 [[material]]
 name = "soil"
@@ -291,12 +291,12 @@ poisson = 0.25
 [[stage]]
 name = "gravity"
 assign = [{ material = "soil" }]
-fix = [{ range = { z = [0.0, 0.0] }, dof = "xyz" }]
+fix = [{ region = { z = [0.0, 0.0] }, dof = "xyz" }]
 solve = { ratio = 1.0e-7 }
 
 [[stage]]
 name = "load"
-pressure = [{ range = { z = [10.0, 10.0] }, value = 1.0e5 }]
+pressure = [{ region = { z = [10.0, 10.0] }, value = 1.0e5 }]
 "#;
 
     fn edit(text: &str, json: &str) -> String {
@@ -309,9 +309,9 @@ pressure = [{ range = { z = [10.0, 10.0] }, value = 1.0e5 }]
     #[test]
     fn values_change_and_keep_their_comments() {
         let out = edit(MODEL, r#"[{"op": "set", "path": ["material", 0, "young"], "value": "2.0e8"},
-            {"op": "set", "path": ["mesh", "zones"], "value": "[2, 2, 20]"}]"#);
+            {"op": "set", "path": ["mesh", "cells"], "value": "[2, 2, 20]"}]"#);
         assert!(out.contains("young = 2.0e8   # Pa\n"), "{out}");
-        assert!(out.contains("zones = [2, 2, 20]   # one column\n"), "{out}");
+        assert!(out.contains("cells = [2, 2, 20]   # one column\n"), "{out}");
         assert!(out.starts_with("# A column\n[mesh]\n"));
     }
 
@@ -327,15 +327,15 @@ pressure = [{ range = { z = [10.0, 10.0] }, value = 1.0e5 }]
 
     #[test]
     fn arrays_grow_shrink_and_reorder() {
-        let out = edit(MODEL, r#"[{"op": "push", "path": ["stage", 0, "fix"], "value": "{ range = { x = [0.0, 0.0] }, dof = \"x\" }"},
-            {"op": "push", "path": ["stage", 1, "free"], "value": "{ range = { x = [0.0, 0.0] }, dof = \"x\" }"},
+        let out = edit(MODEL, r#"[{"op": "push", "path": ["stage", 0, "fix"], "value": "{ region = { x = [0.0, 0.0] }, dof = \"x\" }"},
+            {"op": "push", "path": ["stage", 1, "free"], "value": "{ region = { x = [0.0, 0.0] }, dof = \"x\" }"},
             {"op": "push", "path": ["stage"], "value": "{ name = \"more\", solve = { steps = 100 } }"},
-            {"op": "push", "path": ["group"], "value": "{ name = \"top\", range = { z = [5.0, 10.0] } }"}]"#);
+            {"op": "push", "path": ["group"], "value": "{ name = \"top\", region = { z = [5.0, 10.0] } }"}]"#);
         assert!(
-            out.contains("fix = [\n  { range = { z = [0.0, 0.0] }, dof = \"xyz\" },\n  { range = { x = [0.0, 0.0] }, dof = \"x\" },\n]"),
+            out.contains("fix = [\n  { region = { z = [0.0, 0.0] }, dof = \"xyz\" },\n  { region = { x = [0.0, 0.0] }, dof = \"x\" },\n]"),
             "{out}"
         );
-        assert!(out.contains("free = [{ range = { x = [0.0, 0.0] }, dof = \"x\" }]"), "{out}");
+        assert!(out.contains("free = [{ region = { x = [0.0, 0.0] }, dof = \"x\" }]"), "{out}");
         assert!(out.contains("[[stage]]\nname = \"more\"\nsolve = { steps = 100 }\n"), "{out}");
         assert!(out.contains("[[group]]\nname = \"top\""), "{out}");
         let m = crate::model::Model::parse(&out).unwrap();
@@ -356,7 +356,7 @@ pressure = [{ range = { z = [10.0, 10.0] }, value = 1.0e5 }]
     fn bad_edits_are_refused() {
         for json in [
             r#"[{"op": "set", "path": ["material", 5, "young"], "value": "1.0"}]"#,
-            r#"[{"op": "set", "path": ["mesh", "zones"], "value": "[2, 2"}]"#,
+            r#"[{"op": "set", "path": ["mesh", "cells"], "value": "[2, 2"}]"#,
             r#"[{"op": "remove", "path": ["nothing"]}]"#,
             r#"[{"op": "push", "path": ["mesh", "type"], "value": "1"}]"#,
         ] {

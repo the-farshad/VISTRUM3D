@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 128" width="480" height="128" role="img" aria-label="VISTRUM3D">
+  <title>VISTRUM3D</title>
+  <rect width="480" height="128" rx="20" fill="#11161d"/>
+  <g transform="translate(14 10) scale(1.5)">
+    <path d="M10 50 L26 22 L34 34 L42 18 L54 50 Z" fill="#3b82c4"/>
+    <path d="M10 50 L26 22 L34 34 L42 18 L54 50" fill="none" stroke="#e8b04a" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M8 54 H56" stroke="#8aa0b6" stroke-width="3" stroke-linecap="round"/>
+  </g>
+  <g font-family="Inter, 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif">
+    <text x="122" y="72" font-size="50" font-weight="700" letter-spacing="1.5" fill="#e6edf3">VISTRUM<tspan font-size="26" dy="-21" fill="#e8b04a">3D</tspan></text>
+    <text x="124" y="100" font-size="17" fill="#8aa0b6">explicit geomechanics on GPUs</text>
+  </g>
+</svg>

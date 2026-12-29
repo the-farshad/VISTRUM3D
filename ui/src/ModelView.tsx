@@ -16,10 +16,10 @@ export interface PlotSettings {
   deform: boolean;
   scale: number; // deformation scale; 0 = automatic
   edges: boolean;
-  /** Opacity of the zones (default 1), to see structures and interfaces inside. */
+  /** Opacity of the cells (default 1), to see structures and interfaces inside. */
   opacity?: number;
   /** Vectors on the shown surface: "displacement" or "velocity" arrows at
-   * the grid points, "principal" stresses at the zones, or none. */
+   * the nodes, "principal" stresses at the cells, or none. */
   vectors?: "" | "displacement" | "velocity" | "principal";
   /** Length of the longest vector in model units (0 = automatic). */
   vectorScale?: number;
@@ -31,14 +31,14 @@ export interface VectorInfo {
   length: number;
 }
 
-/** Structures (lines) or interfaces (faces) drawn with the zones. */
+/** Structures (lines) or interfaces (faces) drawn with the cells. */
 export interface Overlay {
   surface: Surface;
   quantity: Quantity;
   colormap: string;
   bands: number;
   range: [number, number];
-  /** Drawn in front of the zones. */
+  /** Drawn in front of the cells. */
   front: boolean;
 }
 
@@ -57,7 +57,7 @@ interface Props {
   onRange: (r: [number, number], scale: number) => void;
   onPick: (p: Pick | null) => void;
   overlays?: Overlay[];
-  /** The cut of the zones (axis 0, 1, 2; keep above or below), applied to the overlays. */
+  /** The cut of the cells (axis 0, 1, 2; keep above or below), applied to the overlays. */
   clip?: { axis: number; value: number; above: boolean } | null;
   onVectors?: (v: VectorInfo | null) => void;
 }
@@ -191,7 +191,7 @@ export default function ModelView({ surface, moved, plot, view, screenshot, onRa
     ro.observe(el);
     controls.addEventListener("change", s.render);
 
-    // Click (without dragging) picks a zone.
+    // Click (without dragging) picks a cell.
     let down: [number, number] | null = null;
     const onDown = (e: PointerEvent) => (down = [e.clientX, e.clientY]);
     const onUp = (e: PointerEvent) => {
@@ -329,7 +329,7 @@ export default function ModelView({ surface, moved, plot, view, screenshot, onRa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [surface, plot, moved]);
 
-  // Structures and interfaces, displaced like the zones and cut alike.
+  // Structures and interfaces, displaced like the cells and cut alike.
   useEffect(() => {
     const s = sc.current;
     if (!s) return;
@@ -435,7 +435,7 @@ export default function ModelView({ surface, moved, plot, view, screenshot, onRa
 /** Glyphs across the largest extent of the model (one per bin of that size). */
 const GLYPH_BINS = 28;
 
-/** Typical spacing of the surface's grid points: the mean edge length of its faces. */
+/** Typical spacing of the surface's nodes: the mean edge length of its faces. */
 function spacing(sf: Surface): number {
   const P = sf.positions;
   let sum = 0, n = 0;
@@ -493,7 +493,7 @@ export function principal(t: ArrayLike<number>): { values: number[]; vectors: nu
 }
 
 /** Arrows of a point vector field, or crosses of the principal stresses
- * (blue compression, red tension) at the zones of the surface: one per bin
+ * (blue compression, red tension) at the cells of the surface: one per bin
  * of a grid over the model, lifted off the faces so that they show. */
 function drawVectors(s: Scene, sf: Surface, kind: string, length: number, el: HTMLElement): VectorInfo | null {
   const disp = sf.data.get("point:displacement");
@@ -530,7 +530,7 @@ function drawVectors(s: Scene, sf: Surface, kind: string, length: number, el: HT
     const stress = sf.data.get("cell:stress");
     if (!stress) return null;
     // One cross per bin at the center of a shown face (the stress of its
-    // zone), lifted along the face normal.
+    // cell), lifted along the face normal.
     const chosen = new Map<string, number>();
     const centerOf = (f: number) => {
       const a = sf.faceOffsets[f], e = sf.faceOffsets[f + 1];

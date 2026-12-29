@@ -1,10 +1,10 @@
 //! Reader for the VTU/PVTU result files written by `output`, extracting the
-//! outer surface of the zones (optionally clipped or with groups hidden)
+//! outer surface of the cells (optionally clipped or with groups hidden)
 //! for 3D viewing. Pieces are processed one at a time and only the data of
 //! surface faces is kept, so memory follows the size of the surface, not of
 //! the model.
 
-use crate::mesh::ZoneType;
+use crate::mesh::CellType;
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -161,12 +161,12 @@ fn read_piece(path: &Path) -> Result<Piece> {
     })
 }
 
-fn zone_type(vtk: i64) -> Result<ZoneType> {
+fn cell_type(vtk: i64) -> Result<CellType> {
     Ok(match vtk {
-        12 => ZoneType::Hex,
-        10 => ZoneType::Tet,
-        13 => ZoneType::Wedge,
-        14 => ZoneType::Pyramid,
+        12 => CellType::Hex,
+        10 => CellType::Tet,
+        13 => CellType::Wedge,
+        14 => CellType::Pyramid,
         _ => bail!("unsupported VTK cell type {vtk}"),
     })
 }
@@ -186,14 +186,14 @@ pub fn pieces(path: &Path) -> Result<Vec<PathBuf>> {
     })
 }
 
-/// Which zones to show.
+/// Which cells to show.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Filter {
-    /// Zone group indices to hide.
+    /// Cell group indices to hide.
     pub hide_groups: Vec<i64>,
-    /// Material indices (0 = null) whose zones to hide.
+    /// Material indices (0 = none) whose cells to hide.
     pub hide_materials: Vec<i64>,
-    /// Keep zones whose centroid is below (or, if the flag is set, above)
+    /// Keep cells whose centroid is below (or, if the flag is set, above)
     /// `value` along axis 0, 1 or 2.
     pub clip: Option<(usize, f64, bool)>,
 }
@@ -206,10 +206,10 @@ pub struct Field {
     pub values: Vec<f64>,
 }
 
-/// Outer surface of the shown zones.
+/// Outer surface of the shown cells.
 #[derive(Debug, Default)]
 pub struct Surface {
-    /// Zones of the model, and bounding box of all grid points.
+    /// Cells of the model, and bounding box of all nodes.
     pub total_cells: u64,
     pub bounds: ([f64; 3], [f64; 3]),
     /// Coordinates of the surface vertices.
@@ -224,7 +224,7 @@ pub struct Surface {
     pub cell_fields: Vec<Field>,
 }
 
-/// A face key: sorted global grid-point ids (u64::MAX padding for triangles).
+/// A face key: sorted global node ids (u64::MAX padding for triangles).
 type Key = [u64; 4];
 
 /// A face on the surface of one piece (a surface face of the model unless a
@@ -232,9 +232,9 @@ type Key = [u64; 4];
 struct Candidate {
     /// Global ids of the face's vertices, in order around the face.
     verts: Vec<u64>,
-    /// Global zone id (for ordering) and cell values.
-    zone: f64,
-    cell: Vec<f64>,
+    /// Global cell id (for ordering) and the cell data values.
+    cell: f64,
+    values: Vec<f64>,
 }
 
 /// The faces on the surface of one piece, with the data they need.
@@ -253,8 +253,8 @@ fn piece_surface(p: &Path, filter: &Filter) -> Result<PieceSurface> {
     let ids = pc
         .point_data
         .iter()
-        .find(|a| a.name == "gridpoint_id")
-        .context("missing gridpoint_id")?;
+        .find(|a| a.name == "node_id")
+        .context("missing node_id")?;
     let np = pc.points.count() / 3;
     let point = |i: usize| -> [f64; 3] {
         [
@@ -281,34 +281,34 @@ fn piece_surface(p: &Path, filter: &Filter) -> Result<PieceSurface> {
     let point_fields: Vec<&Raw> = pc
         .point_data
         .iter()
-        .filter(|a| a.name != "gridpoint_id")
+        .filter(|a| a.name != "node_id")
         .collect();
     out.point_layout = point_fields.iter().map(|a| (a.name.clone(), a.comps)).collect();
     let group = pc.cell_data.iter().find(|a| a.name == "group");
     let material = pc.cell_data.iter().find(|a| a.name == "material");
-    let zone_id = pc.cell_data.iter().find(|a| a.name == "zone_id");
+    let cell_id = pc.cell_data.iter().find(|a| a.name == "cell_id");
     let ncells = pc.offs.count();
     // All faces of the shown cells, then those that occur once.
     let mut list: Vec<(Key, u32, u8)> = Vec::with_capacity(6 * ncells);
-    let mut cell_nodes: Vec<[usize; 8]> = Vec::with_capacity(ncells);
-    let mut cell_type: Vec<ZoneType> = Vec::with_capacity(ncells);
+    let mut corners: Vec<[usize; 8]> = Vec::with_capacity(ncells);
+    let mut shapes: Vec<CellType> = Vec::with_capacity(ncells);
     let mut begin = 0usize;
     for c in 0..ncells {
         let end = pc.offs.get_i64(b, c) as usize;
-        let zt = zone_type(pc.types.get_i64(b, c))?;
+        let zt = cell_type(pc.types.get_i64(b, c))?;
         let mut nodes = [0usize; 8];
         for (k, slot) in nodes.iter_mut().enumerate().take(end - begin) {
             *slot = pc.conn.get_i64(b, begin + k) as usize;
         }
-        if zt == ZoneType::Wedge {
+        if zt == CellType::Wedge {
             let w = nodes;
             for (k, &from) in [0, 2, 1, 3, 5, 4].iter().enumerate() {
                 nodes[k] = w[from];
             }
         }
         begin = end;
-        cell_nodes.push(nodes);
-        cell_type.push(zt);
+        corners.push(nodes);
+        shapes.push(zt);
         if let Some(g) = group {
             if filter.hide_groups.contains(&g.get_i64(b, c)) {
                 continue;
@@ -345,10 +345,10 @@ fn piece_surface(p: &Path, filter: &Filter) -> Result<PieceSurface> {
         if j == i + 1 {
             let (key, c, fi) = list[i];
             let c = c as usize;
-            let f = cell_type[c].faces()[fi as usize];
+            let f = shapes[c].faces()[fi as usize];
             let mut fv = Vec::with_capacity(f.len());
             for &k in f.iter() {
-                let n = cell_nodes[c][k];
+                let n = corners[c][k];
                 let gid = ids.get_i64(b, n) as u64;
                 fv.push(gid);
                 out.verts.entry(gid).or_insert_with(|| {
@@ -359,18 +359,18 @@ fn piece_surface(p: &Path, filter: &Filter) -> Result<PieceSurface> {
                     v
                 });
             }
-            let cell: Vec<f64> = pc
+            let values: Vec<f64> = pc
                 .cell_data
                 .iter()
                 .flat_map(|a| (0..a.comps).map(move |q| a.get(b, c * a.comps + q)))
                 .collect();
-            let zone = zone_id.map_or(c as f64, |z| z.get(b, c));
+            let cell = cell_id.map_or(c as f64, |z| z.get(b, c));
             out.faces.push((
                 key,
                 Candidate {
                     verts: fv,
-                    zone,
                     cell,
+                    values,
                 },
             ));
         }
@@ -379,7 +379,7 @@ fn piece_surface(p: &Path, filter: &Filter) -> Result<PieceSurface> {
     Ok(out)
 }
 
-/// Outer surface of the zones of a .vtu or .pvtu result file. Pieces are
+/// Outer surface of the cells of a .vtu or .pvtu result file. Pieces are
 /// read a few at a time in parallel; faces of a piece's surface that another
 /// piece also has are inside the model.
 /// All cells of a file of lines or faces (structures, interfaces), each a
@@ -466,21 +466,21 @@ pub fn surface(path: &Path, filter: &Filter) -> Result<Surface> {
             }
         }
     }
-    // Surface faces in zone order, cells and vertices in order of first use.
+    // Surface faces in cell order, cells and vertices in order of first use.
     let mut kept: Vec<(Key, Candidate)> = faces
         .into_iter()
         .filter_map(|(k, c)| c.map(|c| (k, c)))
         .collect();
-    kept.sort_by(|a, b| a.1.zone.total_cmp(&b.1.zone).then(a.0.cmp(&b.0)));
+    kept.sort_by(|a, b| a.1.cell.total_cmp(&b.1.cell).then(a.0.cmp(&b.0)));
     let mut vindex: HashMap<u64, u32> = HashMap::new();
     let mut vlist: Vec<u64> = Vec::new();
-    let mut last_zone = f64::NAN;
-    let mut cells: Vec<Vec<f64>> = Vec::new();
+    let mut last_cell = f64::NAN;
+    let mut rows: Vec<Vec<f64>> = Vec::new();
     out.face_offsets.push(0);
     for (_, c) in kept {
-        if c.zone != last_zone {
-            last_zone = c.zone;
-            cells.push(c.cell);
+        if c.cell != last_cell {
+            last_cell = c.cell;
+            rows.push(c.values);
         }
         for g in &c.verts {
             let next = vlist.len() as u32;
@@ -491,7 +491,7 @@ pub fn surface(path: &Path, filter: &Filter) -> Result<Surface> {
             out.face_nodes.push(v);
         }
         out.face_offsets.push(out.face_nodes.len() as u32);
-        out.face_cell.push(cells.len() as u32 - 1);
+        out.face_cell.push(rows.len() as u32 - 1);
     }
     let mut col = 3;
     out.point_fields = point_layout
@@ -520,7 +520,7 @@ pub fn surface(path: &Path, filter: &Filter) -> Result<Surface> {
     out.cell_fields = cell_layout
         .into_iter()
         .map(|(name, comps)| {
-            let values = cells.iter().flat_map(|c| c[col..col + comps].to_vec()).collect();
+            let values = rows.iter().flat_map(|c| c[col..col + comps].to_vec()).collect();
             col += comps;
             Field {
                 name,
@@ -536,9 +536,9 @@ pub fn surface(path: &Path, filter: &Filter) -> Result<Surface> {
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Extreme {
     pub value: f64,
-    /// Grid-point position or zone centroid.
+    /// Node position or cell centroid.
     pub at: [f64; 3],
-    /// Grid-point or zone id, as in the result file.
+    /// Node or cell id, as in the result file.
     pub id: i64,
 }
 
@@ -551,7 +551,7 @@ pub struct Range {
     pub max: Extreme,
 }
 
-/// The values of the grid point or zone nearest to a given point.
+/// The values of the node or cell nearest to a given point.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Probe {
     pub id: i64,
@@ -563,16 +563,16 @@ pub struct Probe {
 /// Summary of a result file.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Statistics {
-    pub zones: u64,
+    pub cells: u64,
     pub bounds: ([f64; 3], [f64; 3]),
-    /// Over the grid points of the zones.
-    pub gridpoint_ranges: Vec<Range>,
-    pub zone_ranges: Vec<Range>,
-    /// Number of zones for each value of the integer zone arrays (group,
+    /// Over the nodes of the cells.
+    pub node_ranges: Vec<Range>,
+    pub cell_ranges: Vec<Range>,
+    /// Number of cells for each value of the integer cell arrays (group,
     /// material, state).
-    pub zone_counts: std::collections::BTreeMap<String, std::collections::BTreeMap<i64, u64>>,
-    pub nearest_gridpoint: Option<Probe>,
-    pub nearest_zone: Option<Probe>,
+    pub cell_counts: std::collections::BTreeMap<String, std::collections::BTreeMap<i64, u64>>,
+    pub nearest_node: Option<Probe>,
+    pub nearest_cell: Option<Probe>,
 }
 
 fn is_float(a: &Raw) -> bool {
@@ -660,15 +660,15 @@ fn closer(slot: &mut Option<Probe>, p: Option<Probe>) {
 }
 
 struct PieceStatistics {
-    zones: u64,
+    cells: u64,
     bounds: ([f64; 3], [f64; 3]),
     point_names: Vec<String>,
-    zone_names: Vec<String>,
+    cell_names: Vec<String>,
     point: Ranges,
-    zone: Ranges,
+    cell: Ranges,
     counts: std::collections::BTreeMap<String, std::collections::BTreeMap<i64, u64>>,
     near_point: Option<Probe>,
-    near_zone: Option<Probe>,
+    near_cell: Option<Probe>,
 }
 
 fn piece_statistics(p: &Path, probe: Option<[f64; 3]>) -> Result<PieceStatistics> {
@@ -686,14 +686,14 @@ fn piece_statistics(p: &Path, probe: Option<[f64; 3]>) -> Result<PieceStatistics
     let ids = pc
         .point_data
         .iter()
-        .find(|a| a.name == "gridpoint_id")
-        .context("missing gridpoint_id")?;
+        .find(|a| a.name == "node_id")
+        .context("missing node_id")?;
     let zids = pc
         .cell_data
         .iter()
-        .find(|a| a.name == "zone_id")
-        .context("missing zone_id")?;
-    // Grid points of the zones, and zone centroids.
+        .find(|a| a.name == "cell_id")
+        .context("missing cell_id")?;
+    // Nodes of the cells, and cell centroids.
     let mut used = vec![false; np];
     let mut centroids = Vec::with_capacity(nc);
     let mut start = 0;
@@ -716,17 +716,17 @@ fn piece_statistics(p: &Path, probe: Option<[f64; 3]>) -> Result<PieceStatistics
     let pf: Vec<&Raw> = pc.point_data.iter().filter(|a| is_float(a)).collect();
     let zf: Vec<&Raw> = pc.cell_data.iter().filter(|a| is_float(a)).collect();
     let point_names: Vec<String> = pf.iter().flat_map(|a| quantity_names(a)).collect();
-    let zone_names: Vec<String> = zf.iter().flat_map(|a| quantity_names(a)).collect();
+    let cell_names: Vec<String> = zf.iter().flat_map(|a| quantity_names(a)).collect();
     let mut out = PieceStatistics {
-        zones: nc as u64,
+        cells: nc as u64,
         bounds: ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]),
         point: Ranges(vec![None; point_names.len()]),
-        zone: Ranges(vec![None; zone_names.len()]),
+        cell: Ranges(vec![None; cell_names.len()]),
         point_names,
-        zone_names,
+        cell_names,
         counts: Default::default(),
         near_point: None,
-        near_zone: None,
+        near_cell: None,
     };
     let dist2 = |q: [f64; 3], r: [f64; 3]| (0..3).map(|a| (q[a] - r[a]).powi(2)).sum::<f64>();
     let mut best_point: Option<(f64, i64, usize)> = None;
@@ -755,9 +755,9 @@ fn piece_statistics(p: &Path, probe: Option<[f64; 3]>) -> Result<PieceStatistics
     let counted: Vec<&Raw> = pc
         .cell_data
         .iter()
-        .filter(|a| !is_float(a) && a.comps == 1 && a.name != "zone_id")
+        .filter(|a| !is_float(a) && a.comps == 1 && a.name != "cell_id")
         .collect();
-    let mut best_zone: Option<(f64, i64, usize)> = None;
+    let mut best_cell: Option<(f64, i64, usize)> = None;
     for (c, &at) in centroids.iter().enumerate() {
         let id = zids.get_i64(b, c);
         buf.clear();
@@ -765,7 +765,7 @@ fn piece_statistics(p: &Path, probe: Option<[f64; 3]>) -> Result<PieceStatistics
             quantities(a, b, c, &mut buf);
         }
         for (k, &value) in buf.iter().enumerate() {
-            out.zone.add(k, Extreme { value, at, id });
+            out.cell.add(k, Extreme { value, at, id });
         }
         for a in &counted {
             *out
@@ -777,8 +777,8 @@ fn piece_statistics(p: &Path, probe: Option<[f64; 3]>) -> Result<PieceStatistics
         }
         if let Some(q) = probe {
             let d = dist2(q, at);
-            if best_zone.is_none_or(|(bd, bid, _)| (d, id) < (bd, bid)) {
-                best_zone = Some((d, id, c));
+            if best_cell.is_none_or(|(bd, bid, _)| (d, id) < (bd, bid)) {
+                best_cell = Some((d, id, c));
             }
         }
     }
@@ -795,7 +795,7 @@ fn piece_statistics(p: &Path, probe: Option<[f64; 3]>) -> Result<PieceStatistics
         distance: d.sqrt(),
         values: values(&pc.point_data, i),
     });
-    out.near_zone = best_zone.map(|(d, id, c)| Probe {
+    out.near_cell = best_cell.map(|(d, id, c)| Probe {
         id,
         at: centroids[c],
         distance: d.sqrt(),
@@ -805,7 +805,7 @@ fn piece_statistics(p: &Path, probe: Option<[f64; 3]>) -> Result<PieceStatistics
 }
 
 /// Ranges of all result quantities of a .vtu or .pvtu file, with the
-/// positions where the extremes occur, zone counts per group, material and
+/// positions where the extremes occur, cell counts per group, material and
 /// state, and optionally the values nearest to a point. Pieces are read a
 /// few at a time in parallel.
 pub fn statistics(path: &Path, probe: Option<[f64; 3]>) -> Result<Statistics> {
@@ -822,17 +822,17 @@ pub fn statistics(path: &Path, probe: Option<[f64; 3]>) -> Result<Statistics> {
                 continue;
             };
             ensure!(
-                t.point_names == ps.point_names && t.zone_names == ps.zone_names,
+                t.point_names == ps.point_names && t.cell_names == ps.cell_names,
                 "the pieces of {} have different arrays",
                 path.display()
             );
-            t.zones += ps.zones;
+            t.cells += ps.cells;
             for a in 0..3 {
                 t.bounds.0[a] = t.bounds.0[a].min(ps.bounds.0[a]);
                 t.bounds.1[a] = t.bounds.1[a].max(ps.bounds.1[a]);
             }
             t.point.merge(ps.point);
-            t.zone.merge(ps.zone);
+            t.cell.merge(ps.cell);
             for (name, m) in ps.counts {
                 let e = t.counts.entry(name).or_default();
                 for (v, n) in m {
@@ -840,17 +840,17 @@ pub fn statistics(path: &Path, probe: Option<[f64; 3]>) -> Result<Statistics> {
                 }
             }
             closer(&mut t.near_point, ps.near_point);
-            closer(&mut t.near_zone, ps.near_zone);
+            closer(&mut t.near_cell, ps.near_cell);
         }
     }
     let t = total.context("no pieces")?;
     Ok(Statistics {
-        zones: t.zones,
+        cells: t.cells,
         bounds: t.bounds,
-        gridpoint_ranges: t.point.named(&t.point_names),
-        zone_ranges: t.zone.named(&t.zone_names),
-        zone_counts: t.counts,
-        nearest_gridpoint: t.near_point,
-        nearest_zone: t.near_zone,
+        node_ranges: t.point.named(&t.point_names),
+        cell_ranges: t.cell.named(&t.cell_names),
+        cell_counts: t.counts,
+        nearest_node: t.near_point,
+        nearest_cell: t.near_cell,
     })
 }

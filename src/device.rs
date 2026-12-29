@@ -8,11 +8,11 @@ use rayon::prelude::*;
 pub const MAT_STRIDE: usize = 40;
 /// Material row entries of the van Genuchten retention curve: alpha, n, Sr.
 pub const MAT_RETENTION: usize = 36;
-/// Zone history variables per zone: accumulated plastic shear strain,
+/// Cell history variables per cell: accumulated plastic shear strain,
 /// accumulated plastic tensile strain, for Cam-clay the preconsolidation
-/// pressure and specific volume (0 until set) and for the double-yield
+/// pressure and specific volume (0 until set) and for the mohr-coulomb-cap
 /// model the cap pressure and plastic volumetric strain, for Burgers
-/// creep the strain of the Kelvin body (6), and for the Finn model the
+/// creep the strain of the Kelvin body (6), and for the Byrne model the
 /// accumulated compaction, the largest distance of the strain from the
 /// last reversal and the deviatoric strain since that reversal (6).
 pub const ZV_STRIDE: usize = 10;
@@ -31,18 +31,18 @@ pub const ST_JSHEAR_PAST: i32 = 64;
 pub const ST_JTENSION_PAST: i32 = 128;
 pub const ST_CAP_NOW: i32 = 256;
 pub const ST_CAP_PAST: i32 = 512;
-pub const MODEL_NULL: f64 = 0.0;
+pub const MODEL_NONE: f64 = 0.0;
 pub const MODEL_ELASTIC: f64 = 1.0;
 pub const MODEL_MOHR: f64 = 2.0;
 pub const MODEL_SOFTENING: f64 = 3.0;
 pub const MODEL_HOEK: f64 = 4.0;
-pub const MODEL_UBIQUITOUS: f64 = 5.0;
+pub const MODEL_WEAK_PLANE: f64 = 5.0;
 pub const MODEL_CAMCLAY: f64 = 6.0;
 pub const MODEL_DRUCKER: f64 = 7.0;
 pub const MODEL_BURGERS: f64 = 8.0;
 pub const MODEL_POWER: f64 = 9.0;
-pub const MODEL_DOUBLE: f64 = 10.0;
-pub const MODEL_FINN: f64 = 11.0;
+pub const MODEL_CAP: f64 = 10.0;
+pub const MODEL_BYRNE: f64 = 11.0;
 /// Material row entries of the Drucker-Prager constants qphi, kphi, qpsi.
 pub const MAT_DRUCKER: usize = 20;
 /// Material row entries of the creep constants: Burgers Kelvin shear
@@ -50,10 +50,10 @@ pub const MAT_DRUCKER: usize = 20;
 /// (entry 23) Mohr-Coulomb yield after the creep step (1) or none (0).
 pub const MAT_CREEP: usize = 20;
 pub const MAT_CREEP_PLASTIC: usize = 23;
-/// Material row entry of the double-yield cap table's offset.
+/// Material row entry of the mohr-coulomb-cap cap table's offset.
 pub const MAT_CAP_TABLE: usize = 20;
-/// Material row entries of the Finn model's constants C1 and C2.
-pub const MAT_FINN: usize = 20;
+/// Material row entries of the Byrne model's constants C1 and C2.
+pub const MAT_BYRNE: usize = 20;
 /// Material row entry of the tensile strength (after its caps).
 pub const MAT_TMAX: usize = 11;
 /// Material row entries of the weak plane: normal (3), cohesion, tan
@@ -87,7 +87,7 @@ pub const IV_STATE: usize = 7;
 
 pub mod ffi {
     unsafe extern "C" {
-        pub fn vt_zone_update(
+        pub fn vt_cell_update(
             z0: i32,
             z1: i32,
             ztype: *const i32,
@@ -111,7 +111,7 @@ pub mod ffi {
             cdt: f64,
             sat: *const f64,
         );
-        pub fn vt_zone_heat(
+        pub fn vt_cell_heat(
             z0: i32,
             z1: i32,
             ztype: *const i32,
@@ -122,7 +122,7 @@ pub mod ffi {
             temp: *const f64,
             zf: *mut f64,
         );
-        pub fn vt_zone_heat_capacity(
+        pub fn vt_cell_heat_capacity(
             z0: i32,
             z1: i32,
             ztype: *const i32,
@@ -151,7 +151,7 @@ pub mod ffi {
             pfix: *const i32,
             ret: *const f64,
         );
-        pub fn vt_zone_flow(
+        pub fn vt_cell_flow(
             z0: i32,
             z1: i32,
             ztype: *const i32,
@@ -166,7 +166,7 @@ pub mod ffi {
             wz: f64,
             zf: *mut f64,
         );
-        pub fn vt_zone_fluid(
+        pub fn vt_cell_fluid(
             z0: i32,
             z1: i32,
             ztype: *const i32,
@@ -193,7 +193,7 @@ pub mod ffi {
             ret: *const f64,
             steady: i32,
         );
-        pub fn vt_zone_mass(
+        pub fn vt_cell_mass(
             z0: i32,
             z1: i32,
             ztype: *const i32,
@@ -206,7 +206,7 @@ pub mod ffi {
             zs: *const f64,
             out: *mut f64,
         );
-        pub fn vt_zone_stress_norm(
+        pub fn vt_cell_stress_norm(
             z0: i32,
             z1: i32,
             ztype: *const i32,
@@ -215,7 +215,7 @@ pub mod ffi {
             pp: *const f64,
             out: *mut f64,
         );
-        pub fn vt_zone_volume(
+        pub fn vt_cell_volume(
             z0: i32,
             z1: i32,
             ztype: *const i32,
@@ -306,7 +306,7 @@ pub mod ffi {
         pub fn vt_link_gather(
             k0: i32,
             k1: i32,
-            lzone: *const i32,
+            lcell: *const i32,
             lw: *const f64,
             lt: *const f64,
             ztype: *const i32,
@@ -386,11 +386,11 @@ pub fn sym_mul(d: &[f64], v: &[f64], out: &mut [f64; 3]) {
 }
 
 /// Per-corner masses (at `mass_factor`, with the stiffness of pore water
-/// `kw` and, in large strain, of the zone stresses bounded by `zs`) and
-/// volumes of the zones at coordinates `pos` (see `zone_mass` in the
+/// `kw` and, in large strain, of the cell stresses bounded by `zs`) and
+/// volumes of the cells at coordinates `pos` (see `cell_mass` in the
 /// kernels), computed in parallel.
 #[allow(clippy::too_many_arguments)]
-pub fn zone_mass(
+pub fn cell_mass(
     sub: &Part,
     pos: &[f64],
     zmat: &[i32],
@@ -399,13 +399,13 @@ pub fn zone_mass(
     kw: f64,
     zs: Option<&[f64]>,
 ) -> Vec<f64> {
-    let nz = sub.zone_count();
+    let nz = sub.cell_count();
     let mut out = vec![0.0; ZF_STRIDE * nz];
     let o = Ptr(out.as_mut_ptr());
     let zs = Ptr(zs.map_or(std::ptr::null(), |z| z.as_ptr()) as *mut f64);
-    // Each chunk writes only the entries of its own zones.
-    for_chunks(nz, ZONE_CHUNK, |a, b| unsafe {
-        ffi::vt_zone_mass(
+    // Each chunk writes only the entries of its own cells.
+    for_chunks(nz, CELL_CHUNK, |a, b| unsafe {
+        ffi::vt_cell_mass(
             a,
             b,
             sub.ztype.as_ptr(),
@@ -422,28 +422,28 @@ pub fn zone_mass(
     out
 }
 
-/// Per-corner heat conductance, heat capacity and volume of the zones (see
-/// `zone_heat_capacity` in the kernels), computed in parallel.
-pub fn zone_heat_capacity(sub: &Part, pos: &[f64], zmat: &[i32], mat: &[f64]) -> Vec<f64> {
-    let nz = sub.zone_count();
+/// Per-corner heat conductance, heat capacity and volume of the cells (see
+/// `cell_heat_capacity` in the kernels), computed in parallel.
+pub fn cell_heat_capacity(sub: &Part, pos: &[f64], zmat: &[i32], mat: &[f64]) -> Vec<f64> {
+    let nz = sub.cell_count();
     let mut out = vec![0.0; ZF_STRIDE * nz];
     let o = Ptr(out.as_mut_ptr());
-    for_chunks(nz, ZONE_CHUNK, |a, b| unsafe {
-        ffi::vt_zone_heat_capacity(a, b, sub.ztype.as_ptr(), sub.znodes.as_ptr(), zmat.as_ptr(), mat.as_ptr(), pos.as_ptr(), o.get())
+    for_chunks(nz, CELL_CHUNK, |a, b| unsafe {
+        ffi::vt_cell_heat_capacity(a, b, sub.ztype.as_ptr(), sub.znodes.as_ptr(), zmat.as_ptr(), mat.as_ptr(), pos.as_ptr(), o.get())
     });
     out
 }
 
-/// Bounds on the zones' stress magnitudes (see `zone_stress_norm` in the
-/// kernels), from tetrahedron stresses and grid-point pore pressures (none:
+/// Bounds on the cells' stress magnitudes (see `cell_stress_norm` in the
+/// kernels), from tetrahedron stresses and node pore pressures (none:
 /// a dry model).
 pub fn stress_norms(sub: &Part, zsig: &[f64], pp: Option<&[f64]>) -> Vec<f64> {
-    let nz = sub.zone_count();
+    let nz = sub.cell_count();
     let mut out = vec![0.0; nz];
     let o = Ptr(out.as_mut_ptr());
     let pp = Ptr(pp.map_or(std::ptr::null(), |p| p.as_ptr()) as *mut f64);
-    for_chunks(nz, ZONE_CHUNK, |a, b| unsafe {
-        ffi::vt_zone_stress_norm(a, b, sub.ztype.as_ptr(), sub.znodes.as_ptr(), zsig.as_ptr(), pp.get(), o.get())
+    for_chunks(nz, CELL_CHUNK, |a, b| unsafe {
+        ffi::vt_cell_stress_norm(a, b, sub.ztype.as_ptr(), sub.znodes.as_ptr(), zsig.as_ptr(), pp.get(), o.get())
     });
     out
 }
@@ -461,7 +461,7 @@ pub fn principal(s: &[f64; 6]) -> [f64; 3] {
 pub struct StageData {
     pub zmat: Vec<i32>,
     pub mat: Vec<f64>,
-    /// Grid-point masses, one per direction.
+    /// Node masses, one per direction.
     pub mass: Vec<f64>,
     pub fext: Vec<f64>,
     pub fix: Vec<i32>,
@@ -470,21 +470,21 @@ pub struct StageData {
     pub damping: f64,
     /// Property tables of the strain-softening materials (see the kernels).
     pub tab: Vec<f64>,
-    /// The model has pore water: zone forces use the total stress.
+    /// The model has pore water: cell forces use the total stress.
     pub water: bool,
     pub iface: InterfaceData,
     pub links: LinkData,
     pub contact: ContactData,
-    /// Large strain: the grid points carry the coordinates along, and the
-    /// zones turn their stresses with their spin.
+    /// Large strain: the nodes carry the coordinates along, and the
+    /// cells turn their stresses with their spin.
     pub large_strain: bool,
-    /// Temperature changes strain the zones (a model with thermal
+    /// Temperature changes strain the cells (a model with thermal
     /// expansion).
     pub thermal_strain: bool,
 }
 
 /// Data of a heat conduction calculation (see `node_heat` in the kernels),
-/// per grid point.
+/// per node.
 #[derive(Clone, Debug, Default)]
 pub struct ThermalData {
     /// Temperature change per unit heat (time step / heat capacity, or a
@@ -498,23 +498,23 @@ pub struct ThermalData {
     /// Fixed temperature.
     pub tfix: Vec<i32>,
     /// Thermal pressurization: water volume per unit temperature change
-    /// that expands into the pores of each grid point (empty: none; the
+    /// that expands into the pores of each node (empty: none; the
     /// device's flow data then give the undrained response).
     pub tw: Vec<f64>,
 }
 
-/// Links of structural nodes to the zones they lie in (see `link_gather`
+/// Links of structural nodes to the cells they lie in (see `link_gather`
 /// and `link_node` in the kernels); the same links, in the same order, on
 /// every rank.
 #[derive(Clone, Debug, Default)]
 pub struct LinkData {
-    /// Per link: the local zone if this rank owns it (-1: another rank's),
+    /// Per link: the local cell if this rank owns it (-1: another rank's),
     /// the weights of its 8 corners, and the element tangent (lines) or
     /// twice its normal (surfaces).
-    pub lzone: Vec<i32>,
+    pub lcell: Vec<i32>,
     pub lw: Vec<f64>,
     pub lt: Vec<f64>,
-    /// Local grid points of the links' zones and their entries
+    /// Local nodes of the links' cells and their entries
     /// `ent[off[m]..off[m + 1]]` (link) with weights `ew`.
     pub nodes: Vec<i32>,
     pub off: Vec<i32>,
@@ -524,11 +524,11 @@ pub struct LinkData {
 
 impl LinkData {
     pub fn link_count(&self) -> usize {
-        self.lzone.len()
+        self.lcell.len()
     }
 }
 
-/// Local grid points of the large-sliding contacts (see `contact`), in the
+/// Local nodes of the large-sliding contacts (see `contact`), in the
 /// order of the contacts' points: their velocities and pore pressures are
 /// gathered every step (`node_pick` in the kernels) and the contact forces
 /// added to them (`link_node`, one entry each).
@@ -555,14 +555,14 @@ impl ContactData {
 /// Interface springs of a stage (see `interface_pair` in the kernels).
 #[derive(Clone, Debug, Default)]
 pub struct InterfaceData {
-    /// Local grid points of each pair (first side, second side).
+    /// Local nodes of each pair (first side, second side).
     pub pairs: Vec<i32>,
     /// Per pair: unit normal from the first side to the second, and area (0:
     /// inactive).
     pub geom: Vec<f64>,
     /// Per pair: IP_STRIDE properties.
     pub prop: Vec<f64>,
-    /// Grid points of the pairs and their entries `ent[off[m]..off[m + 1]]`
+    /// Nodes of the pairs and their entries `ent[off[m]..off[m + 1]]`
     /// (2 * pair + side).
     pub nodes: Vec<i32>,
     pub off: Vec<i32>,
@@ -575,7 +575,7 @@ impl InterfaceData {
     }
 }
 
-/// Grid-point pore pressure conditions (see `node_flow` in the kernels).
+/// Node pore pressure conditions (see `node_flow` in the kernels).
 pub const PF_FREE: i32 = 0;
 pub const PF_FIXED: i32 = 1;
 pub const PF_SEEPAGE: i32 = 2;
@@ -583,7 +583,7 @@ pub const PF_SEEPAGE: i32 = 2;
 /// Data of a fluid flow calculation.
 #[derive(Clone, Debug, Default)]
 pub struct FlowData {
-    /// PF_FREE, PF_FIXED or PF_SEEPAGE per grid point.
+    /// PF_FREE, PF_FIXED or PF_SEEPAGE per node.
     pub pfix: Vec<i32>,
     /// Pore pressure change per unit inflow volume (time step / storage) and
     /// saturation change per unit inflow volume (time step / pore volume).
@@ -595,16 +595,16 @@ pub struct FlowData {
     pub ub: Vec<f64>,
     /// Water density times gravity.
     pub w: [f64; 3],
-    /// Water entering each grid point from wells and recharge (volume per
+    /// Water entering each node from wells and recharge (volume per
     /// unit time; negative: pumped out).
     pub qsrc: Vec<f64>,
-    /// Retention curve of each grid point: alpha (0: none), n, residual
-    /// saturation and smallest effective saturation (empty: no grid point
+    /// Retention curve of each node: alpha (0: none), n, residual
+    /// saturation and smallest effective saturation (empty: no node
     /// has one).
     pub ret: Vec<f64>,
     /// Steady-state flow (local pseudo time steps).
     pub steady: bool,
-    /// The flow the weight of the water drives through the grid points at
+    /// The flow the weight of the water drives through the nodes at
     /// full permeability (summed over the model): with the gross flows, the
     /// scale of the flow ratio, so that a state without flow converges.
     pub scale: f64,
@@ -616,18 +616,18 @@ pub struct DynamicData {
     /// Rayleigh damping: mass- and stiffness-proportional coefficients.
     pub ra: f64,
     pub beta: f64,
-    /// Quiet boundaries: the dashpot matrix (see `node_update` in the
+    /// Absorbing boundaries: the dashpot matrix (see `node_update` in the
     /// kernels), and the input force per unit motion value and its motion
-    /// (-1: none) per grid point.
+    /// (-1: none) per node.
     pub qd: Vec<f64>,
     pub qin: Vec<f64>,
     pub qmot: Vec<i32>,
-    /// Time-varying load and its motion per grid point.
+    /// Time-varying load and its motion per node.
     pub fdyn: Vec<f64>,
     pub fmot: Vec<i32>,
-    /// Motion of the prescribed velocity per grid point.
+    /// Motion of the prescribed velocity per node.
     pub vmot: Vec<i32>,
-    /// Free field: column level below each grid point (-1: none), the
+    /// Free field: column level below each node (-1: none), the
     /// fraction of the way to the next level, the area vector and dashpot
     /// matrix of its side faces (one entry when there is no free field),
     /// and where the column's values start among the motion values.
@@ -643,13 +643,13 @@ pub struct DynamicData {
 pub struct State {
     pub vel: Vec<f64>,
     pub disp: Vec<f64>,
-    /// Stress of every tetrahedron: MAX_TETS x 6 per zone.
+    /// Stress of every tetrahedron: MAX_TETS x 6 per cell.
     pub zsig: Vec<f64>,
     pub zstate: Vec<i32>,
-    /// History variables: ZV_STRIDE per zone.
+    /// History variables: ZV_STRIDE per cell.
     pub zvar: Vec<f64>,
-    /// Pore pressure (compression positive) and saturation of every grid
-    /// point.
+    /// Pore pressure (compression positive) and saturation of every
+    /// node.
     pub pp: Vec<f64>,
     pub sat: Vec<f64>,
     /// Interface state: IV_STRIDE per pair.
@@ -660,9 +660,9 @@ pub struct State {
     /// State of the large-sliding contacts (see `contact`; the same on
     /// every rank, kept by the solver).
     pub cvar: Vec<f64>,
-    /// Coordinates of the grid points (they move in large strain).
+    /// Coordinates of the nodes (they move in large strain).
     pub pos: Vec<f64>,
-    /// Temperatures of the grid points, and those of the zones that their
+    /// Temperatures of the nodes, and those of the cells that their
     /// stresses last saw (for thermal strains).
     pub temp: Vec<f64>,
     pub ztemp: Vec<f64>,
@@ -676,14 +676,14 @@ impl State {
             cvar: Vec::new(),
             vel: vec![0.0; 3 * sub.node_count()],
             disp: vec![0.0; 3 * sub.node_count()],
-            zsig: vec![0.0; MAX_TETS * 6 * sub.zone_count()],
-            zstate: vec![0; sub.zone_count()],
-            zvar: vec![0.0; ZV_STRIDE * sub.zone_count()],
+            zsig: vec![0.0; MAX_TETS * 6 * sub.cell_count()],
+            zstate: vec![0; sub.cell_count()],
+            zvar: vec![0.0; ZV_STRIDE * sub.cell_count()],
             pp: vec![0.0; sub.node_count()],
             sat: vec![0.0; sub.node_count()],
             pos: sub.pos.clone(),
             temp: vec![0.0; sub.node_count()],
-            ztemp: vec![0.0; sub.zone_count()],
+            ztemp: vec![0.0; sub.cell_count()],
         }
     }
 }
@@ -701,39 +701,39 @@ pub trait Device {
     }
     fn get_displacement(&mut self) -> Result<Vec<f64>>;
     fn get_velocity(&mut self) -> Result<Vec<f64>>;
-    /// Coordinates of the grid points.
+    /// Coordinates of the nodes.
     fn get_positions(&mut self) -> Result<Vec<f64>>;
-    /// Bounds on the zones' stress magnitudes (see `stress_norms`).
+    /// Bounds on the cells' stress magnitudes (see `stress_norms`).
     fn stress_norms(&mut self) -> Result<Vec<f64>>;
-    /// Grid-point force sums of the last step (fx, fy, fz, |f| per point).
+    /// Node force sums of the last step (fx, fy, fz, |f| per point).
     fn get_forces(&mut self) -> Result<Vec<f64>>;
-    /// Zone update and per-grid-point sums of this rank's zones.
+    /// Cell update and per-node sums of this rank's cells.
     fn compute_forces(&mut self) -> Result<()>;
-    /// Copy the forces of the zone corners at shared grid points into `buf`
+    /// Copy the forces of the cell corners at shared nodes into `buf`
     /// (see `partition::Assembly`).
     fn pack(&mut self, buf: &mut [f64]) -> Result<()>;
-    /// Totals at shared grid points with the neighbors' corner forces in
-    /// `buf`, added in global zone order.
+    /// Totals at shared nodes with the neighbors' corner forces in
+    /// `buf`, added in global cell order.
     fn combine(&mut self, buf: &[f64]) -> Result<()>;
-    /// Add the forces of the interface springs to the grid-point sums
+    /// Add the forces of the interface springs to the node sums
     /// (after `combine`), updating the springs for the step.
     fn interface_forces(&mut self) -> Result<()>;
     /// Add the forces of the structural links (3 per link) to the
-    /// grid-point sums.
+    /// node sums.
     fn link_forces(&mut self, f: &[f64]) -> Result<()>;
-    /// Velocity and confining stress at the links of the zones this rank
+    /// Velocity and confining stress at the links of the cells this rank
     /// owns (4 per link, 0 for the others).
     fn link_gather(&mut self) -> Result<Vec<f64>>;
-    /// Velocity and pore pressure of the contacts' grid points (4 each).
+    /// Velocity and pore pressure of the contacts' nodes (4 each).
     fn contact_gather(&mut self) -> Result<Vec<f64>>;
-    /// Add the contact forces (3 per contact grid point).
+    /// Add the contact forces (3 per contact node).
     fn contact_forces(&mut self, f: &[f64]) -> Result<()>;
     fn update_nodes(&mut self) -> Result<()>;
-    /// Sums of unbalanced and applied force magnitudes over owned grid points
+    /// Sums of unbalanced and applied force magnitudes over owned nodes
     /// (after a flow step: of net and gross inflows).
     fn ratio_sums(&mut self) -> Result<(f64, f64)>;
     fn set_flow(&mut self, f: &FlowData) -> Result<()>;
-    /// Zone inflows and their per-grid-point sums of this rank's zones
+    /// Cell inflows and their per-node sums of this rank's cells
     /// (`pack` and `combine` then work on these instead of forces).
     fn compute_flow(&mut self) -> Result<()>;
     /// The same for the water the skeleton expels in the coming mechanical
@@ -748,7 +748,7 @@ pub trait Device {
     /// Current values of the motions (dynamic stages).
     fn set_motion(&mut self, values: &[f64]) -> Result<()>;
     fn set_thermal(&mut self, t: &ThermalData) -> Result<()>;
-    /// Zone heat inflows and their per-grid-point sums of this rank's zones
+    /// Cell heat inflows and their per-node sums of this rank's cells
     /// (`pack` and `combine` then work on these instead of forces).
     fn compute_heat(&mut self) -> Result<()>;
     /// Temperatures from the heat sums of a conduction step.
@@ -768,9 +768,9 @@ impl<T> Ptr<T> {
     }
 }
 
-/// Work items per parallel task: zone updates take about a microsecond each,
-/// grid-point sums and updates a few nanoseconds.
-const ZONE_CHUNK: usize = 256;
+/// Work items per parallel task: cell updates take about a microsecond each,
+/// node sums and updates a few nanoseconds.
+const CELL_CHUNK: usize = 256;
 const NODE_CHUNK: usize = 16384;
 
 pub struct CpuDevice {
@@ -785,7 +785,7 @@ pub struct CpuDevice {
     thermal: ThermalData,
     dynamic: Option<DynamicData>,
     mval: Vec<f64>,
-    /// The corner and grid-point sums hold inflows, not forces.
+    /// The corner and node sums hold inflows, not forces.
     fluid: bool,
     st: State,
     zf: Vec<f64>,
@@ -811,7 +811,7 @@ impl CpuDevice {
             mval: vec![0.0],
             fluid: false,
             st: State::zeros(sub),
-            zf: vec![0.0; ZF_STRIDE * sub.zone_count()],
+            zf: vec![0.0; ZF_STRIDE * sub.cell_count()],
             fsum: vec![0.0; 4 * sub.node_count()],
             unb: vec![0.0; sub.node_count()],
             iforce: vec![0.0; 3 * sub.ipairs.len()],
@@ -865,8 +865,8 @@ impl Device for CpuDevice {
         let o = Ptr(out.as_mut_ptr());
         let pp = Ptr(if self.stage.water { self.st.pp.as_ptr() } else { std::ptr::null() } as *mut f64);
         let (ztype, znodes, zsig) = (&self.ztype, &self.znodes, &self.st.zsig);
-        for_chunks(nz, ZONE_CHUNK, |a, b| unsafe {
-            ffi::vt_zone_stress_norm(a, b, ztype.as_ptr(), znodes.as_ptr(), zsig.as_ptr(), pp.get(), o.get())
+        for_chunks(nz, CELL_CHUNK, |a, b| unsafe {
+            ffi::vt_cell_stress_norm(a, b, ztype.as_ptr(), znodes.as_ptr(), zsig.as_ptr(), pp.get(), o.get())
         });
         Ok(out)
     }
@@ -894,9 +894,9 @@ impl Device for CpuDevice {
         let beta = self.dynamic.as_ref().map_or(0.0, |d| d.beta);
         let dynamic = self.dynamic.is_some() as i32;
         let cdt = self.creep_dt;
-        // Each chunk writes only the entries of its own zones.
-        for_chunks(nz, ZONE_CHUNK, |a, b| unsafe {
-            ffi::vt_zone_update(
+        // Each chunk writes only the entries of its own cells.
+        for_chunks(nz, CELL_CHUNK, |a, b| unsafe {
+            ffi::vt_cell_update(
                 a,
                 b,
                 ztype.as_ptr(),
@@ -1043,7 +1043,7 @@ impl Device for CpuDevice {
             ffi::vt_link_gather(
                 a,
                 b,
-                d.lzone.as_ptr(),
+                d.lcell.as_ptr(),
                 d.lw.as_ptr(),
                 d.lt.as_ptr(),
                 ztype.as_ptr(),
@@ -1135,8 +1135,8 @@ impl Device for CpuDevice {
         let (s, w) = (&self.stage, self.flow.w);
         let (ztype, znodes, pos, pp, sat) =
             (&self.ztype, &self.znodes, &self.st.pos, &self.st.pp, &self.st.sat);
-        for_chunks(nz, ZONE_CHUNK, |a, b| unsafe {
-            ffi::vt_zone_flow(
+        for_chunks(nz, CELL_CHUNK, |a, b| unsafe {
+            ffi::vt_cell_flow(
                 a,
                 b,
                 ztype.as_ptr(),
@@ -1166,8 +1166,8 @@ impl Device for CpuDevice {
         let zf = Ptr(self.zf.as_mut_ptr());
         let s = &self.stage;
         let (ztype, znodes, pos, vel) = (&self.ztype, &self.znodes, &self.st.pos, &self.st.vel);
-        for_chunks(nz, ZONE_CHUNK, |a, b| unsafe {
-            ffi::vt_zone_volume(
+        for_chunks(nz, CELL_CHUNK, |a, b| unsafe {
+            ffi::vt_cell_volume(
                 a,
                 b,
                 ztype.as_ptr(),
@@ -1213,8 +1213,8 @@ impl Device for CpuDevice {
         let zf = Ptr(self.zf.as_mut_ptr());
         let s = &self.stage;
         let (ztype, znodes, pos, temp) = (&self.ztype, &self.znodes, &self.st.pos, &self.st.temp);
-        for_chunks(nz, ZONE_CHUNK, |a, b| unsafe {
-            ffi::vt_zone_heat(
+        for_chunks(nz, CELL_CHUNK, |a, b| unsafe {
+            ffi::vt_cell_heat(
                 a,
                 b,
                 ztype.as_ptr(),

@@ -1,7 +1,7 @@
 // GPU entry points. At run time this file is appended to physics.h and
 // compiled with NVRTC, so it has no #include of its own.
 
-extern "C" __global__ void k_zone_update(int nz, const int *ztype, const int *znodes,
+extern "C" __global__ void k_cell_update(int nz, const int *ztype, const int *znodes,
                                          const int *zmat, const real *mat, const real *tab,
                                          const real *pos, const real *vel, const real *pp,
                                          real beta, real *zsig, int *zstate, real *zvar,
@@ -10,15 +10,15 @@ extern "C" __global__ void k_zone_update(int nz, const int *ztype, const int *zn
                                          const real *sat) {
     int z = blockIdx.x * blockDim.x + threadIdx.x;
     if (z < nz)
-        zone_update(z, ztype, znodes, zmat, mat, tab, pos, vel, pp, beta, zsig, zstate, zvar, zf,
+        cell_update(z, ztype, znodes, zmat, mat, tab, pos, vel, pp, beta, zsig, zstate, zvar, zf,
                     dt, large, dynamic, temp, ztemp, cdt, sat);
 }
 
-extern "C" __global__ void k_zone_heat(int nz, const int *ztype, const int *znodes,
+extern "C" __global__ void k_cell_heat(int nz, const int *ztype, const int *znodes,
                                        const int *zmat, const real *mat, const real *pos,
                                        const real *temp, real *zf) {
     int z = blockIdx.x * blockDim.x + threadIdx.x;
-    if (z < nz) zone_heat(z, ztype, znodes, zmat, mat, pos, temp, zf);
+    if (z < nz) cell_heat(z, ztype, znodes, zmat, mat, pos, temp, zf);
 }
 
 extern "C" __global__ void k_node_heat(int nn, real *temp, real *fsum, const real *ta,
@@ -57,19 +57,19 @@ extern "C" __global__ void k_node_dynamic(int nn, real *fsum, const real *vel,
                      ffo);
 }
 
-extern "C" __global__ void k_zone_flow(int nz, const int *ztype, const int *znodes,
+extern "C" __global__ void k_cell_flow(int nz, const int *ztype, const int *znodes,
                                        const int *zmat, const real *mat, const real *pos,
                                        const real *pp, const real *sat, real wx, real wy,
                                        real wz, real *zf) {
     int z = blockIdx.x * blockDim.x + threadIdx.x;
-    if (z < nz) zone_flow(z, ztype, znodes, zmat, mat, pos, pp, sat, wx, wy, wz, zf);
+    if (z < nz) cell_flow(z, ztype, znodes, zmat, mat, pos, pp, sat, wx, wy, wz, zf);
 }
 
-extern "C" __global__ void k_zone_volume(int nz, const int *ztype, const int *znodes,
+extern "C" __global__ void k_cell_volume(int nz, const int *ztype, const int *znodes,
                                          const int *zmat, const real *mat, const real *pos,
                                          const real *vel, real dt, real *zf) {
     int z = blockIdx.x * blockDim.x + threadIdx.x;
-    if (z < nz) zone_volume(z, ztype, znodes, zmat, mat, pos, vel, dt, zf);
+    if (z < nz) cell_volume(z, ztype, znodes, zmat, mat, pos, vel, dt, zf);
 }
 
 extern "C" __global__ void k_node_flow(int nn, real *pp, real *sat, const real *fsum,
@@ -93,11 +93,11 @@ extern "C" __global__ void k_interface_node(int count, const int *nodes, const i
     if (m < count) interface_node(m, nodes, off, ent, iforce, fsum);
 }
 
-extern "C" __global__ void k_link_gather(int nl, const int *lzone, const real *lw,
+extern "C" __global__ void k_link_gather(int nl, const int *lcell, const real *lw,
                                          const real *lt, const int *ztype, const int *znodes,
                                          const real *vel, const real *zsig, real *out) {
     int k = blockIdx.x * blockDim.x + threadIdx.x;
-    if (k < nl) link_gather(k, lzone, lw, lt, ztype, znodes, vel, zsig, out);
+    if (k < nl) link_gather(k, lcell, lw, lt, ztype, znodes, vel, zsig, out);
 }
 
 extern "C" __global__ void k_link_node(int count, const int *nodes, const int *off,
@@ -113,13 +113,13 @@ extern "C" __global__ void k_node_pick(int count, const int *nodes, const real *
     if (m < count) node_pick(m, nodes, vel, pp, out);
 }
 
-extern "C" __global__ void k_zone_stress_norm(int nz, const int *ztype, const int *znodes,
+extern "C" __global__ void k_cell_stress_norm(int nz, const int *ztype, const int *znodes,
                                               const real *zsig, const real *pp, real *out) {
     int z = blockIdx.x * blockDim.x + threadIdx.x;
-    if (z < nz) out[z] = zone_stress_norm(z, ztype, znodes, zsig, pp);
+    if (z < nz) out[z] = cell_stress_norm(z, ztype, znodes, zsig, pp);
 }
 
-// Copy the forces of the listed zone corners (zone * 8 + corner) into a
+// Copy the forces of the listed cell corners (cell * 8 + corner) into a
 // buffer, 4 values each.
 extern "C" __global__ void k_pack(int count, const long long *corners, const real *zf,
                                   real *buf) {
@@ -128,7 +128,7 @@ extern "C" __global__ void k_pack(int count, const long long *corners, const rea
         for (int k = 0; k < 4; k++) buf[4 * (long)i + k] = zf[4 * corners[i] + k];
 }
 
-// Totals at shared grid points (see node_combine), one thread per point.
+// Totals at shared nodes (see node_combine), one thread per point.
 extern "C" __global__ void k_combine(int count, const int *nodes, const int *off,
                                      const long long *src, const real *fext, const real *zf,
                                      const real *buf, real *fsum) {
@@ -137,7 +137,7 @@ extern "C" __global__ void k_combine(int count, const int *nodes, const int *off
 }
 
 // Per-block partial sums of the unbalanced and applied force magnitudes over
-// owned grid points: out[2*block] = sum unb, out[2*block+1] = sum applied.
+// owned nodes: out[2*block] = sum unb, out[2*block+1] = sum applied.
 // Launch with 256 threads per block.
 extern "C" __global__ void k_reduce_ratio(int nn, const real *unb, const real *fsum,
                                           const int *owned, real *out) {

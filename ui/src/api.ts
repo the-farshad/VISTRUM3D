@@ -39,7 +39,7 @@ export interface StageEntry {
   dynamic?: { time: number; time_step: number; stable_time_step: number };
   /** Creep stages: the creep time and the last creep time step. */
   creep?: { time: number; time_step: number };
-  /** Models with interfaces: active, slipping and open pairs of grid-point copies. */
+  /** Models with interfaces: active, slipping and open pairs of node copies. */
   interfaces?: { name: string; pairs: number; slipping: number; open: number }[];
   /** The grid has moved in large strain: the result's points are its coordinates. */
   large_strain?: boolean;
@@ -76,8 +76,8 @@ export interface Safety {
 export interface RunIndex {
   title: string;
   ranks: number;
-  zones: number;
-  gridpoints: number;
+  cells: number;
+  nodes: number;
   groups: string[];
   materials: string[];
   /** Structure names by index. */
@@ -120,9 +120,9 @@ export interface PreviewMeta {
   groups: string[];
   materials: string[];
   sets: string[];
-  zones: number;
-  gridpoints: number;
-  selected_zones: number | null;
+  cells: number;
+  nodes: number;
+  selected_cells: number | null;
   selected_points: number | null;
 }
 
@@ -213,7 +213,7 @@ export const api = {
     model: string;
     text?: string;
     stage?: number;
-    range?: unknown;
+    region?: unknown;
     hide_materials?: string;
     hide_groups?: string;
     clip_axis?: string;

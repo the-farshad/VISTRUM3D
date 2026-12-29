@@ -5,24 +5,24 @@
 
 extern "C" {
 
-void vt_zone_update(int z0, int z1, const int *ztype, const int *znodes, const int *zmat,
+void vt_cell_update(int z0, int z1, const int *ztype, const int *znodes, const int *zmat,
                     const real *mat, const real *tab, const real *pos, const real *vel,
                     const real *pp, real beta, real *zsig, int *zstate, real *zvar, real *zf,
                     real dt, int large, int dynamic, const real *temp, real *ztemp, real cdt,
                     const real *sat) {
     for (int z = z0; z < z1; z++)
-        zone_update(z, ztype, znodes, zmat, mat, tab, pos, vel, pp, beta, zsig, zstate, zvar, zf,
+        cell_update(z, ztype, znodes, zmat, mat, tab, pos, vel, pp, beta, zsig, zstate, zvar, zf,
                     dt, large, dynamic, temp, ztemp, cdt, sat);
 }
 
-void vt_zone_heat(int z0, int z1, const int *ztype, const int *znodes, const int *zmat,
+void vt_cell_heat(int z0, int z1, const int *ztype, const int *znodes, const int *zmat,
                   const real *mat, const real *pos, const real *temp, real *zf) {
-    for (int z = z0; z < z1; z++) zone_heat(z, ztype, znodes, zmat, mat, pos, temp, zf);
+    for (int z = z0; z < z1; z++) cell_heat(z, ztype, znodes, zmat, mat, pos, temp, zf);
 }
 
-void vt_zone_heat_capacity(int z0, int z1, const int *ztype, const int *znodes, const int *zmat,
+void vt_cell_heat_capacity(int z0, int z1, const int *ztype, const int *znodes, const int *zmat,
                            const real *mat, const real *pos, real *out) {
-    for (int z = z0; z < z1; z++) zone_heat_capacity(z, ztype, znodes, zmat, mat, pos, out);
+    for (int z = z0; z < z1; z++) cell_heat_capacity(z, ztype, znodes, zmat, mat, pos, out);
 }
 
 void vt_node_heat(int n0, int n1, real *temp, real *fsum, const real *ta, const real *qext,
@@ -33,33 +33,33 @@ void vt_node_heat(int n0, int n1, real *temp, real *fsum, const real *ta, const 
         node_heat(n, temp, fsum, ta, qext, hconv, tinf, tfix, unb, tw, pp, sat, ua, ub, pfix, ret);
 }
 
-void vt_zone_mass(int z0, int z1, const int *ztype, const int *znodes, const int *zmat,
+void vt_cell_mass(int z0, int z1, const int *ztype, const int *znodes, const int *zmat,
                   const real *mat, const real *pos, real mass_factor, real kw, const real *zs,
                   real *out) {
     for (int z = z0; z < z1; z++)
-        zone_mass(z, ztype, znodes, zmat, mat, pos, mass_factor, kw, zs, out);
+        cell_mass(z, ztype, znodes, zmat, mat, pos, mass_factor, kw, zs, out);
 }
 
-void vt_zone_stress_norm(int z0, int z1, const int *ztype, const int *znodes, const real *zsig,
+void vt_cell_stress_norm(int z0, int z1, const int *ztype, const int *znodes, const real *zsig,
                          const real *pp, real *out) {
-    for (int z = z0; z < z1; z++) out[z] = zone_stress_norm(z, ztype, znodes, zsig, pp);
+    for (int z = z0; z < z1; z++) out[z] = cell_stress_norm(z, ztype, znodes, zsig, pp);
 }
 
-void vt_zone_volume(int z0, int z1, const int *ztype, const int *znodes, const int *zmat,
+void vt_cell_volume(int z0, int z1, const int *ztype, const int *znodes, const int *zmat,
                     const real *mat, const real *pos, const real *vel, real dt, real *zf) {
-    for (int z = z0; z < z1; z++) zone_volume(z, ztype, znodes, zmat, mat, pos, vel, dt, zf);
+    for (int z = z0; z < z1; z++) cell_volume(z, ztype, znodes, zmat, mat, pos, vel, dt, zf);
 }
 
-void vt_zone_flow(int z0, int z1, const int *ztype, const int *znodes, const int *zmat,
+void vt_cell_flow(int z0, int z1, const int *ztype, const int *znodes, const int *zmat,
                   const real *mat, const real *pos, const real *pp, const real *sat, real wx,
                   real wy, real wz, real *zf) {
     for (int z = z0; z < z1; z++)
-        zone_flow(z, ztype, znodes, zmat, mat, pos, pp, sat, wx, wy, wz, zf);
+        cell_flow(z, ztype, znodes, zmat, mat, pos, pp, sat, wx, wy, wz, zf);
 }
 
-void vt_zone_fluid(int z0, int z1, const int *ztype, const int *znodes, const int *zmat,
+void vt_cell_fluid(int z0, int z1, const int *ztype, const int *znodes, const int *zmat,
                    const real *mat, const real *pos, real wx, real wy, real wz, real *out) {
-    for (int z = z0; z < z1; z++) zone_fluid(z, ztype, znodes, zmat, mat, pos, wx, wy, wz, out);
+    for (int z = z0; z < z1; z++) cell_fluid(z, ztype, znodes, zmat, mat, pos, wx, wy, wz, out);
 }
 
 void vt_node_flow(int n0, int n1, real *pp, real *sat, const real *fsum, const real *fa,
@@ -104,10 +104,10 @@ void vt_interface_node(int m0, int m1, const int *nodes, const int *off, const i
     for (int m = m0; m < m1; m++) interface_node(m, nodes, off, ent, iforce, fsum);
 }
 
-void vt_link_gather(int k0, int k1, const int *lzone, const real *lw, const real *lt,
+void vt_link_gather(int k0, int k1, const int *lcell, const real *lw, const real *lt,
                     const int *ztype, const int *znodes, const real *vel, const real *zsig,
                     real *out) {
-    for (int k = k0; k < k1; k++) link_gather(k, lzone, lw, lt, ztype, znodes, vel, zsig, out);
+    for (int k = k0; k < k1; k++) link_gather(k, lcell, lw, lt, ztype, znodes, vel, zsig, out);
 }
 
 void vt_link_node(int m0, int m1, const int *nodes, const int *off, const int *ent,

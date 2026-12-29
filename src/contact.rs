@@ -1,8 +1,8 @@
 //! Contact that follows large sliding along interfaces (`sliding =
-//! "large"`): the grid points of the first group's faces (the contact
+//! "large"`): the nodes of the first group's faces (the contact
 //! points) meet the faces of the second group (the targets) wherever the
 //! two sides have moved, and a contact point that slides off the targets
-//! is free. Every rank holds the contact grid points of the whole model and
+//! is free. Every rank holds the contact nodes of the whole model and
 //! computes the contacts alike from their gathered velocities (as for the
 //! structures), so results do not depend on the number of ranks.
 //!
@@ -22,7 +22,7 @@ use crate::partition::Part;
 
 const IV_OPEN: usize = 0;
 const IV_DILATION: usize = 1;
-/// Per contact grid point: its position, then its contact state (IV_* as
+/// Per contact node: its position, then its contact state (IV_* as
 /// for the pairs of small sliding).
 pub const CV_STRIDE: usize = 3 + IV_STRIDE;
 /// State bit of the contact points (not written): evaluated since its
@@ -30,8 +30,8 @@ pub const CV_STRIDE: usize = 3 + IV_STRIDE;
 /// has no bond (it never carries tension).
 const CS_SEEN: i32 = 1 << 12;
 
-/// Target faces in search cells (by cell index).
-type Cells = HashMap<[i64; 3], Vec<u32>>;
+/// Target faces in search bins (by bin index).
+type Bins = HashMap<[i64; 3], Vec<u32>>;
 /// A contact point's nearest target: face, distance, nearest point, weights
 /// of the face's corners there, and the face's unit normal.
 type Nearest = (u32, f64, [f64; 3], [f64; 4], [f64; 3]);
@@ -44,16 +44,16 @@ pub struct CFace {
     /// 1: of the first group (its corners are contact points); 2: of the
     /// second (a target).
     pub side: u8,
-    /// Global index of its zone.
-    pub zone_gid: u64,
-    /// Its corners (contact grid points), in the zone's face order.
+    /// Global index of its cell.
+    pub cell_gid: u64,
+    /// Its corners (contact nodes), in the cell's face order.
     pub corners: Vec<u32>,
     /// +1 or -1: the outward normal is `sign` times the normal by the order
     /// of the corners.
     pub sign: f64,
 }
 
-/// A contact point of a stage: grid point, interface and the first-side
+/// A contact point of a stage: node, interface and the first-side
 /// faces around it.
 #[derive(Clone, Debug)]
 pub struct CPoint {
@@ -67,27 +67,27 @@ pub struct CPoint {
 pub struct Contacts {
     /// Interfaces with large sliding (indices in the model).
     pub large: Vec<usize>,
-    /// The contact grid points of the whole model (by global index), their
-    /// local grid point on this rank (-1: none) and whether this rank owns
+    /// The contact nodes of the whole model (by global index), their
+    /// local node on this rank (-1: none) and whether this rank owns
     /// them.
     pub gid: Vec<u64>,
     pub local: Vec<i32>,
     pub owned: Vec<bool>,
-    /// CV_STRIDE values per contact grid point.
+    /// CV_STRIDE values per contact node.
     pub state: Vec<f64>,
     /// The faces and contact points of the current stage.
     pub faces: Vec<CFace>,
     pub points: Vec<CPoint>,
     /// IP_STRIDE properties per interface of the model.
     pub props: Vec<[f64; IP_STRIDE]>,
-    /// Per interface: the size of the search cells (the mean width of its
+    /// Per interface: the size of the search bins (the mean width of its
     /// target faces).
-    cell: Vec<f64>,
-    /// Velocity and pore pressure of every contact grid point (4 each) from
+    bin: Vec<f64>,
+    /// Velocity and pore pressure of every contact node (4 each) from
     /// the last gather.
     host: Vec<f64>,
-    /// The device's list of this rank's contact grid points: contact grid
-    /// point of each entry.
+    /// The device's list of this rank's contact nodes: contact
+    /// node of each entry.
     pub listed: Vec<u32>,
     /// The host data are not those of the current state.
     pub stale: bool,
@@ -196,9 +196,9 @@ fn spring_rows(a: f64, n: [f64; 3], kn: f64, ks: f64) -> [f64; 3] {
 }
 
 impl Contacts {
-    /// The contact grid points of the interfaces with large sliding: those
-    /// in the interface's range that touch zones of its groups, or (without
-    /// a range) those on the faces between the groups.
+    /// The contact nodes of the interfaces with large sliding: those
+    /// in the interface's region that touch cells of its groups, or (without
+    /// a region) those on the faces between the groups.
     pub fn new(specs: &[InterfaceSpec], part: &Part, sel: &Selector, comm: &dyn Comm) -> Result<Contacts> {
         let large: Vec<usize> = (0..specs.len()).filter(|&i| specs[i].large()).collect();
         let mut c = Contacts {
@@ -208,17 +208,17 @@ impl Contacts {
         if large.is_empty() {
             return Ok(c);
         }
-        let (nl, nn) = (part.zone_count(), part.node_count());
+        let (nl, nn) = (part.cell_count(), part.node_count());
         let mut mark = vec![false; nn];
         for &si in &large {
             let spec = &specs[si];
-            match &spec.range {
+            match &spec.region {
                 Some(r) => {
                     let groups = groups_of(part, spec)?;
                     let mut touch = vec![false; nn];
                     for z in 0..nl {
-                        if groups.contains(&part.zone_group[z]) {
-                            for &n in part.zone_nodes(z) {
+                        if groups.contains(&part.cell_group[z]) {
+                            for &n in part.cell_nodes(z) {
                                 touch[n as usize] = true;
                             }
                         }
@@ -239,7 +239,7 @@ impl Contacts {
                 None => {
                     for f in part.iface.iter().filter(|f| f.iface as usize == si) {
                         for (i, &corner) in f.corners.iter().enumerate() {
-                            let z = f.zones[0];
+                            let z = f.cells[0];
                             let n = if z >= 0 {
                                 Some(part.znodes[8 * z as usize + corner as usize] as usize)
                             } else {
@@ -285,7 +285,7 @@ impl Contacts {
         !self.points.is_empty()
     }
 
-    /// The device's list of this rank's contact grid points.
+    /// The device's list of this rank's contact nodes.
     pub fn device_nodes(&self) -> Vec<i32> {
         self.listed.iter().map(|&i| self.local[i as usize]).collect()
     }
@@ -298,10 +298,10 @@ impl Contacts {
         }
     }
 
-    /// The faces and contact points of a stage: faces of the non-null
-    /// zones of each interface's groups on the boundary of the grid (or
-    /// separated from the other side) whose corners are contact grid points
-    /// and, without a range, on the faces between the groups.
+    /// The faces and contact points of a stage: faces of the non-empty
+    /// cells of each interface's groups on the boundary of the grid (or
+    /// separated from the other side) whose corners are contact nodes
+    /// and, without a region, on the faces between the groups.
     #[allow(clippy::too_many_arguments)]
     pub fn set_stage(
         &mut self,
@@ -320,9 +320,9 @@ impl Contacts {
         if self.large.is_empty() {
             return Ok(());
         }
-        let nl = part.zone_count();
+        let nl = part.cell_count();
         let point = |g: u64| self.gid.binary_search(&g).ok();
-        // Faces of the non-null zones, by their grid points.
+        // Faces of the non-empty cells, by their nodes.
         let mut count: HashMap<Vec<u64>, u32> = HashMap::new();
         let key = |mut k: Vec<u64>| {
             k.sort_unstable();
@@ -331,7 +331,7 @@ impl Contacts {
         for (z, &mat) in zmat.iter().enumerate().take(nl) {
             if mat != 0 {
                 let ids = &part.znodes[8 * z..];
-                for f in part.zone_type(z).faces() {
+                for f in part.cell_type(z).faces() {
                     *count.entry(key(f.iter().map(|&c| part.node_gid[ids[c] as usize]).collect())).or_default() += 1;
                 }
             }
@@ -348,12 +348,12 @@ impl Contacts {
         for &si in &self.large {
             let spec = &specs[si];
             let groups = groups_of(part, spec)?;
-            let between: HashSet<Vec<u64>> = if spec.range.is_none() {
+            let between: HashSet<Vec<u64>> = if spec.region.is_none() {
                 part.iface
                     .iter()
                     .filter(|f| f.iface as usize == si)
                     .map(|f| {
-                        let z = f.zones[0];
+                        let z = f.cells[0];
                         let g: Vec<u64> = f
                             .corners
                             .iter()
@@ -366,24 +366,24 @@ impl Contacts {
                 HashSet::new()
             };
             for (z, &mat) in zmat.iter().enumerate().take(nl) {
-                let Some(side) = groups.iter().position(|&g| g == part.zone_group[z]) else { continue };
+                let Some(side) = groups.iter().position(|&g| g == part.cell_group[z]) else { continue };
                 if mat == 0 {
                     continue;
                 }
                 let ids = &part.znodes[8 * z..];
                 let centroid = part.centroid(z);
-                for (fi, f) in part.zone_type(z).faces().iter().enumerate() {
+                for (fi, f) in part.cell_type(z).faces().iter().enumerate() {
                     let gids: Vec<u64> = f.iter().map(|&c| part.node_gid[ids[c] as usize]).collect();
                     if count.get(&key(gids.clone())) != Some(&1) || gids.iter().any(|&g| point(g).is_none()) {
                         continue;
                     }
-                    if spec.range.is_none() && !between.contains(&canonical(&gids)) {
+                    if spec.region.is_none() && !between.contains(&canonical(&gids)) {
                         continue;
                     }
                     let p: Vec<[f64; 3]> = f.iter().map(|&c| part.point(ids[c] as usize)).collect();
                     let mid = [0, 1, 2].map(|k| p.iter().map(|q| q[k]).sum::<f64>() / p.len() as f64);
                     let sign = if dot(area_vector(&p), sub(mid, centroid)) < 0.0 { -1.0 } else { 1.0 };
-                    rows.extend([si as f64, (side + 1) as f64, part.zone_gid[z] as f64, fi as f64, gids.len() as f64]);
+                    rows.extend([si as f64, (side + 1) as f64, part.cell_gid[z] as f64, fi as f64, gids.len() as f64]);
                     for k in 0..4 {
                         rows.push(gids.get(k).map_or(0.0, |&g| g as f64));
                     }
@@ -399,7 +399,7 @@ impl Contacts {
             self.faces.push(CFace {
                 iface: r[0] as u32,
                 side: r[1] as u8,
-                zone_gid: r[2] as u64,
+                cell_gid: r[2] as u64,
                 corners: r[5..5 + nc].iter().map(|&g| point(g as u64).unwrap() as u32).collect(),
                 sign: r[9],
             });
@@ -414,18 +414,18 @@ impl Contacts {
             }
         }
         self.points = at.into_iter().map(|((iface, point), faces)| CPoint { point, iface, faces, area: 0.0 }).collect();
-        self.cell = vec![0.0; specs.len()];
+        self.bin = vec![0.0; specs.len()];
         let mut n = vec![0usize; specs.len()];
         for f in &self.faces {
             if f.side == 2 {
                 let p = self.corners(f);
                 let mid = [0, 1, 2].map(|k| p.iter().map(|q| q[k]).sum::<f64>() / p.len() as f64);
                 let r = p.iter().map(|&q| norm(sub(q, mid))).fold(0.0, f64::max);
-                self.cell[f.iface as usize] += 2.0 * r;
+                self.bin[f.iface as usize] += 2.0 * r;
                 n[f.iface as usize] += 1;
             }
         }
-        for (c, &n) in self.cell.iter_mut().zip(&n) {
+        for (c, &n) in self.bin.iter_mut().zip(&n) {
             *c = if n > 0 { *c / n as f64 } else { 0.0 };
         }
         self.update_areas();
@@ -469,7 +469,7 @@ impl Contacts {
     }
 
     /// The device's gather (`listed` order) of this step: the velocities
-    /// and pore pressures of every contact grid point from the ranks that
+    /// and pore pressures of every contact node from the ranks that
     /// own them; with `dt`, the points then move by their velocities.
     pub fn set_host(&mut self, gathered: &[f64], comm: &dyn Comm, dt: Option<f64>) {
         let mut host = vec![0.0; 4 * self.gid.len()];
@@ -491,18 +491,18 @@ impl Contacts {
         self.stale = false;
     }
 
-    /// Contact forces of this step (3 per listed grid point), updating the
+    /// Contact forces of this step (3 per listed node), updating the
     /// contact states with the sliding over `dt`.
     pub fn forces(&mut self, dt: f64) -> Vec<f64> {
         let np = self.gid.len();
         let mut force = vec![0.0; 3 * np];
-        // Target faces of each interface in search cells (with the reach).
-        let mut grids: HashMap<u32, (f64, Cells)> = HashMap::new();
+        // Target faces of each interface in search bins (with the reach).
+        let mut grids: HashMap<u32, (f64, Bins)> = HashMap::new();
         for (k, f) in self.faces.iter().enumerate() {
             if f.side != 2 {
                 continue;
             }
-            let h = self.cell[f.iface as usize];
+            let h = self.bin[f.iface as usize];
             let g = &mut grids.entry(f.iface).or_insert_with(|| (h, HashMap::new())).1;
             let p = self.corners(f);
             let lo = [0, 1, 2].map(|a| p.iter().map(|q| q[a]).fold(f64::INFINITY, f64::min) - 0.5 * h);
@@ -533,8 +533,8 @@ impl Contacts {
             if let Some((h, g)) = grids.get(&cp.iface)
                 && len > 0.0
             {
-                let cell = x.map(|v| (v / h).floor() as i64);
-                if let Some(cands) = g.get(&cell) {
+                let bin = x.map(|v| (v / h).floor() as i64);
+                if let Some(cands) = g.get(&bin) {
                     for &fi in cands {
                         let f = &self.faces[fi as usize];
                         if f.corners.contains(&cp.point) {
@@ -583,7 +583,7 @@ impl Contacts {
             let s = &mut self.state[s0..s0 + IV_STRIDE];
             if st & CS_SEEN == 0 {
                 st |= CS_SEEN;
-                if gap > 1e-6 * self.cell[si] {
+                if gap > 1e-6 * self.bin[si] {
                     st |= ST_TENSION_PAST;
                 }
             }
@@ -637,8 +637,8 @@ impl Contacts {
         out
     }
 
-    /// Add the springs' stiffness times `factor` to the grid points' mass
-    /// rows (local grid points, 3 per point): the contact points' own, and
+    /// Add the springs' stiffness times `factor` to the nodes' mass
+    /// rows (local nodes, 3 per point): the contact points' own, and
     /// their targets' at twice their area (contact points may crowd onto
     /// them).
     pub fn rows(&self, factor: f64, rows: &mut [f64]) {
@@ -698,8 +698,8 @@ impl Contacts {
     }
 
     /// Normal and shear stress, slip and state of the contact points of the
-    /// state `cvar` at this rank's grid points (into the arrays of all grid
-    /// points).
+    /// state `cvar` at this rank's nodes (into the arrays of all
+    /// nodes).
     pub fn values(&self, cvar: &[f64], sn: &mut [f64], ss: &mut [f64], slip: &mut [f64], state: &mut [i32]) {
         if cvar.len() != self.state.len() {
             return;
@@ -739,7 +739,7 @@ fn groups_of(part: &Part, spec: &InterfaceSpec) -> Result<[u32; 2]> {
             .iter()
             .position(|g| g == name)
             .map(|i| i as u32)
-            .ok_or_else(|| anyhow::anyhow!("interface \"{}\": no zone group \"{name}\"", spec.name))
+            .ok_or_else(|| anyhow::anyhow!("interface \"{}\": no cell group \"{name}\"", spec.name))
     };
     Ok([id(a)?, id(b)?])
 }

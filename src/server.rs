@@ -412,8 +412,8 @@ impl App {
         if let Some(k) = req.stage {
             cmd.arg("--stage").arg(k.to_string());
         }
-        if let Some(r) = &req.range {
-            cmd.arg("--range").arg(r.to_string());
+        if let Some(r) = &req.region {
+            cmd.arg("--region").arg(r.to_string());
         }
         if req.text.is_some() {
             cmd.arg("--stdin");
@@ -743,18 +743,18 @@ async fn history(
 #[derive(Deserialize)]
 struct SurfaceQuery {
     file: String,
-    /// "x", "y" or "z": keep zones whose centroid is on one side of a plane.
+    /// "x", "y" or "z": keep cells whose centroid is on one side of a plane.
     clip_axis: Option<String>,
     clip_value: Option<f64>,
-    /// Keep zones "below" (default) or "above" the plane.
+    /// Keep cells "below" (default) or "above" the plane.
     clip_keep: Option<String>,
-    /// Comma-separated zone group indices to hide.
+    /// Comma-separated cell group indices to hide.
     hide_groups: Option<String>,
-    /// Comma-separated material indices (0 = null) whose zones to hide.
+    /// Comma-separated material indices (0 = none) whose cells to hide.
     hide_materials: Option<String>,
 }
 
-/// Which zones of a result file to show: clipping and hidden groups and
+/// Which cells of a result file to show: clipping and hidden groups and
 /// materials (as in `SurfaceQuery`).
 #[derive(Deserialize, Default)]
 pub(crate) struct View {
@@ -886,8 +886,8 @@ pub(crate) struct PreviewRequest {
     pub text: Option<String>,
     /// The stages whose changes are made (default: all).
     pub stage: Option<usize>,
-    /// A range to show (as in the model file).
-    pub range: Option<serde_json::Value>,
+    /// A region to show (as in the model file).
+    pub region: Option<serde_json::Value>,
     #[serde(flatten)]
     pub view: View,
 }

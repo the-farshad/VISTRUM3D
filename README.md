@@ -1,37 +1,38 @@
+<p align="center"><img src="logo.svg" alt="VISTRUM3D logo" width="480"></p>
+
 # VISTRUM³ᴰ
 
 VISTRUM³ᴰ (command `vistrum`) is a three-dimensional solver for geomechanics:
 soil and rock under gravity, excavation and loading. It uses the explicit
-Lagrangian finite-volume method with mixed discretization (Marti & Cundall,
-1982), runs on NVIDIA GPUs and on CPUs, and scales over several GPUs and
-compute nodes with MPI. A web interface (in the browser or as a desktop app)
-edits models, starts and monitors runs, and shows results in 3D. AI
-assistants and other clients of the Model Context Protocol (MCP) can do the
-same through tools.
+Lagrangian finite-volume method with mixed discretization, runs on NVIDIA
+GPUs and on CPUs, and scales over several GPUs and compute nodes with MPI.
+A web interface (in the browser or as a desktop app) edits models, starts
+and monitors runs, and shows results in 3D. AI assistants and other clients
+of the Model Context Protocol (MCP) can do the same through tools.
 
 ## What it does
 
-- **Zones:** hexahedra, tetrahedra, wedges and pyramids. Each hexahedron is
+- **Cells:** hexahedra, tetrahedra, wedges and pyramids. Each hexahedron is
   computed as two overlays of five tetrahedra with volumetric-strain
   averaging, so plastic incompressible flow does not lock.
 - **Constitutive models:** linear elastic; Mohr-Coulomb with tension cutoff
   and non-associated flow (dilation angle); strain softening or hardening
   (Mohr-Coulomb with cohesion, friction, dilation and tensile strength
   following tables of plastic strain); generalized Hoek-Brown (from mb, s
-  and a, or from GSI, mi and the disturbance factor); ubiquitous joints
-  (Mohr-Coulomb rock with a weak plane of given orientation and strength);
-  modified Cam-clay (soft clays: pressure-dependent elasticity, elliptical
-  yield surface, hardening with plastic compaction); Drucker-Prager;
-  double yield (strain-softening Mohr-Coulomb with a volumetric cap that
-  hardens with plastic compaction); creep (Burgers and power law, each
-  optionally with Mohr-Coulomb yield) over a creep time; Finn (Mohr-Coulomb
-  sand that compacts under cyclic shear by Byrne's formula, so that pore
-  pressures build up in undrained dynamic analyses: liquefaction); null
-  (excavated zones).
+  and a, or from GSI, mi and the disturbance factor); weak plane
+  (Mohr-Coulomb rock with a plane of weakness of given orientation and
+  strength); modified Cam-clay (soft clays: pressure-dependent elasticity,
+  elliptical yield surface, hardening with plastic compaction);
+  Drucker-Prager; Mohr-Coulomb cap (strain-softening Mohr-Coulomb with a
+  volumetric cap that hardens with plastic compaction); creep (Burgers and
+  power law, each optionally with Mohr-Coulomb yield) over a creep time;
+  Byrne (Mohr-Coulomb sand that compacts under cyclic shear by Byrne's 1991
+  formula, so that pore pressures build up in undrained dynamic analyses:
+  liquefaction); and `none` (excavated cells).
 - **Loads and boundary conditions:** gravity, fixed or prescribed-velocity
-  grid points, normal pressure on boundary faces.
+  nodes, normal pressure on boundary faces.
 - **Staged construction:** each stage can assign materials (including
-  excavation with `null`), add or release fixities, apply pressure, reset
+  excavation with `none`), add or release fixities, apply pressure, reset
   displacements, and solve to equilibrium or for a number of steps.
 - **Initial stresses** set directly (in-situ stresses varying with depth,
   horizontal stresses from K0), without solving.
@@ -42,10 +43,10 @@ same through tools.
   flow with suction (van Genuchten retention, Bishop effective stress);
   undrained loading and coupled consolidation.
 - **Dynamic analysis:** real masses and time, Rayleigh or local damping,
-  quiet (absorbing) boundaries with wave input, free-field sides, velocities
+  absorbing boundaries with wave input, free-field sides, velocities
   and pressures that follow time functions, and undrained pore pressures
   that follow the motion.
-- **Interfaces:** contact surfaces along faces of the mesh (between zone
+- **Interfaces:** contact surfaces along faces of the mesh (between cell
   groups or on planes), with normal and shear stiffness, Coulomb slip with
   cohesion and dilation, tensile strength, separation and reclosure, and
   effective normal stress with pore water; with large sliding, contact
@@ -56,13 +57,13 @@ same through tools.
   hinges in bending; shells (thin plates and shells with membrane and
   bending action), liners (shells on normal and shear springs with tensile
   and frictional strength) and geogrids (membranes on frictional shear
-  springs) on polygons and cylinders; linked to the zones they lie in,
+  springs) on polygons and cylinders; linked to the cells they lie in,
   installed and removed by stage, with fixities and loads on their nodes.
 - **Heat:** transient and steady heat conduction with fixed temperatures,
   heat fluxes, convection and heat sources; thermal expansion strains the
-  zones as their temperature changes (thermal stresses).
+  cells as their temperature changes (thermal stresses).
 - **Large strain:** the grid's coordinates follow its displacements and the
-  stresses turn with the zones (Jaumann rate), with pressures that follow
+  stresses turn with the cells (Jaumann rate), with pressures that follow
   the faces; structures and interfaces move with the grid.
 - **Factor of safety** by strength reduction, with the failure mechanism.
 - **Scripts** (Rhai) that the solver calls at the start of each stage and
@@ -72,17 +73,17 @@ same through tools.
   history columns.
 - **Static solution:** mass-scaled explicit time stepping with local damping,
   solved until the average unbalanced-force ratio reaches a target. Masses
-are scaled from the stiffness of each zone and the damping, so even very
-flat or long zones stay stable.
-- **Meshes:** built-in brick generator; cross-sections of quadrilateral
-  blocks with straight or circular sides and graded zones, drawn in the
+are scaled from the stiffness of each cell and the damping, so even very
+flat or long cells stay stable.
+- **Meshes:** built-in box generator; cross-sections of quadrilateral
+  blocks with straight or circular sides and graded cells, drawn in the
   interface and extruded; or Gmsh meshes (MSH 2.2 and 4.1 ASCII). Gmsh
-  physical volumes become zone groups; physical surfaces, curves and
-  points become grid-point sets for boundary conditions.
-- **Model size:** no fixed limit on zones or grid points (64-bit
+  physical volumes become cell groups; physical surfaces, curves and
+  points become node sets for boundary conditions.
+- **Model size:** no fixed limit on cells or nodes (64-bit
   numbering). Each rank holds only its own part of the mesh, so models grow
-  with the number of ranks; memory is about 1 KB per zone on a GPU and
-  2 KB per zone on a CPU.
+  with the number of ranks; memory is about 1 KB per cell on a GPU and
+  2 KB per cell on a CPU.
 - **Output:** VTK XML files (`.vtu`, `.pvtu` for parallel runs) readable by
   ParaView, with displacements, velocities, stresses, principal stresses,
   plastic state and accumulated plastic shear and tensile strain; a
@@ -119,15 +120,15 @@ If the MPI bindings cannot find C headers such as `stddef.h`, point the
 binding generator at a compiler include directory and at libclang:
 
 ```sh
-export LIBCLANG_PATH=/usr/lib/llvm-21/lib
-export BINDGEN_EXTRA_CLANG_ARGS="-I/usr/lib/gcc/x86_64-linux-gnu/15/include"
+export LIBCLANG_PATH=/usr/lib/llvm-<version>/lib
+export BINDGEN_EXTRA_CLANG_ARGS="-I/usr/lib/gcc/x86_64-linux-gnu/<version>/include"
 ```
 
 ## Running
 
 ```sh
 vistrum check examples/tunnel.toml        # read the model and mesh, print a summary
-vistrum preview examples/tunnel.toml --stage 1 --range '{"z": [0.0, 0.0]}' -o preview.vtu
+vistrum preview examples/tunnel.toml --stage 1 --region '{"z": [0.0, 0.0]}' -o preview.vtu
                                           # the model after stage 1, without solving
 vistrum run examples/tunnel.toml          # results in ./tunnel_out
 vistrum run model.toml --device cpu       # force the CPU (default: GPU if available)
@@ -139,11 +140,11 @@ without converging, `4` the run was stopped (SIGINT/SIGTERM), `1` error.
 
 `vistrum preview` makes the changes of the first `--stage` stages (0: none,
 only the mesh and its groups; default: all) without solving and writes a
-`.vtu` file of all zones, null ones included: zone groups, materials (0 =
-null) and initial stresses of the zones; fixed components (bits 1 x, 2 y,
+`.vtu` file of all cells, empty ones included: cell groups, materials (0 =
+none) and initial stresses of the cells; fixed components (bits 1 x, 2 y,
 4 z), face pressures and, if the model has them, pore pressures and
-temperatures at the grid points; and with `--range` the zones (by centroid)
-and grid points it selects (`selected`). It prints a JSON summary with the
+temperatures at the nodes; and with `--region` the cells (by centroid)
+and nodes it selects (`selected`). It prints a JSON summary with the
 counts.
 
 ### Parallel and cluster runs
@@ -157,12 +158,12 @@ vistrum run model.toml --ranks 4 -o results             # 4 GPUs of one computer
 mpirun -np 16 vistrum run model.toml -o results         # MPI build, any number of nodes
 ```
 
-Results do not depend on the number of ranks: every grid point adds the
-forces of its zones in the order of the global zone number, also across
+Results do not depend on the number of ranks: every node adds the
+forces of its cells in the order of the global cell number, also across
 ranks, so 1, 4 or 1000 ranks give the same results bit for bit (only the
 printed convergence ratio can differ in its last digits).
 
-Brick meshes are generated directly in parts, so no rank ever holds the
+Box meshes are generated directly in parts, so no rank ever holds the
 whole model. A Gmsh mesh is read by every rank; for meshes too large for
 that, split it once into one file per rank and use the parts in the model:
 
@@ -194,7 +195,7 @@ multiply-add operations. `--exact` turns that off; the GPU then reproduces
 the CPU results bit for bit, at some cost in speed.
 
 `vistrum check model.toml` reads a model and prints its size without
-building the whole mesh (a brick model of any size is checked in a moment).
+building the whole mesh (a box model of any size is checked in a moment).
 
 ## User interface
 
@@ -206,34 +207,34 @@ The interface lists the model files and runs in the project directory and
 provides:
 
 - **Build:** forms for every section of the model file (mesh, settings,
-  pore water, zone groups, materials with the properties of their model,
+  pore water, cell groups, materials with the properties of their model,
   interfaces, structures, motions, histories, the script, and stages with
   any of their entries), with a preview of the model before solving next
-  to them: zone groups, materials, fixed components, face pressures,
+  to them: cell groups, materials, fixed components, face pressures,
   initial stresses, pore pressures or temperatures after any stage, the
-  structures' lines and the interfaces (their faces separate the zones),
-  and the zones or grid points a range selects ("show" next to each range). The
+  structures' lines and the interfaces (their faces separate the cells),
+  and the cells or nodes a region selects ("show" next to each region). The
   forms change the model file in place, so its comments and layout stay;
   "new model" in the project list starts one from a template. A summary of
-  the model (zones, groups, materials, stages) is on the right. Meshes of
+  the model (cells, groups, materials, stages) is on the right. Meshes of
   type `extrusion` are drawn in a sketch of their cross-section: add,
   drag and delete points, draw blocks by clicking their corners and
   circular sides by their points and center, with snapping to a step,
-  zoom and pan, and the blocks' zones shown as they will be made.
-- **Results:** structures drawn as lines (in front of the zones or among
+  zoom and pan, and the blocks' cells shown as they will be made.
+- **Results:** structures drawn as lines (in front of the cells or among
   them) colored by structure, axial or shear force, moments, torsion, yield
   state or coupling forces, and interfaces as faces colored by normal or
-  shear stress, slip or state; a zone opacity to see them inside the model.
-  Zones colored by group, material, plastic state,
+  shear stress, slip or state; a cell opacity to see them inside the model.
+  Cells colored by group, material, plastic state,
   displacement, velocity, stress components, mean or von Mises stress,
-  principal stresses, or plastic shear or tensile strain; contour bands or smooth colors; zone edges;
+  principal stresses, or plastic shear or tensile strain; contour bands or smooth colors; cell edges;
   vectors on the shown faces (displacement or velocity arrows, or crosses
   of the principal stresses along their directions, blue in compression
   and red in tension), at most about 28 across the model, with an automatic
   or given length;
   deformed shape with automatic or given scale (in large strain the grid is
   shown as it moved, and the scale exaggerates around it); cutting the model at an x,
-  y or z plane; hiding zone groups; standard views; picking a zone to see
+  y or z plane; hiding cell groups; standard views; picking a cell to see
   its values; PNG export.
 - **Data file:** editor for the model file with syntax highlighting, save
   (Ctrl+S) and check. It and the builder share the unsaved text.
@@ -244,7 +245,7 @@ provides:
   follow progress live, and stop them.
 
 The 3D view reads result files one part at a time and keeps only the outer
-surface, so it opens results of tens of millions of zones (20 million zones
+surface, so it opens results of tens of millions of cells (20 million cells
 in about 8 seconds).
 
 On a cluster, start `vistrum serve` on the cluster and open it through an
@@ -281,7 +282,8 @@ read results. Two ways to connect:
   { "mcpServers": { "vistrum": { "command": "vistrum", "args": ["mcp", "--root", "/path/to/project"] } } }
   ```
 
-  For Claude Code: `claude mcp add vistrum -- vistrum mcp --root /path/to/project`.
+  Clients configured with a command line run the same command:
+  `vistrum mcp --root /path/to/project`.
   When the client disconnects, runs it started are stopped gracefully
   (results and checkpoints are written).
 - **HTTP:** while `vistrum serve` runs, its MCP endpoint is
@@ -297,11 +299,11 @@ Tools:
 | `model_reference` | the model file format (the "Model files" section below) |
 | `read_file`, `write_file` | read (up to 1 MB) or write text files such as models |
 | `check_model` | read a model and its mesh and summarize it, or report the error |
-| `preview_model` | make the changes of a model's stages without solving: zones, groups, materials, sets and stages, and how many zones and grid points a range selects |
+| `preview_model` | make the changes of a model's stages without solving: cells, groups, materials, sets and stages, and how many cells and nodes a region selects |
 | `run_model` | start a run in the background (device, ranks, output folder, restart) |
 | `list_jobs`, `job_status`, `stop_job` | follow runs (progress, finished stages, last output lines; optionally wait up to 60 s for the end) and stop them gracefully |
 | `run_summary`, `history` | the `run.json` index and the histories (thinned to a given number of rows) |
-| `result_statistics` | minimum and maximum of every result component with its location, zone counts per group, material and plastic state, and the values nearest to a point |
+| `result_statistics` | minimum and maximum of every result component with its location, cell counts per group, material and plastic state, and the values nearest to a point |
 
 Paths are relative to the project directory; nothing outside it can be read
 or written. Both protocol generations are supported: revision 2026-07-28
@@ -319,25 +321,25 @@ examples use SI: m, kg, s, Pa). Tension is positive.
 title = "Tunnel excavation"
 
 [mesh]
-type = "brick"                       # or: type = "gmsh", file = "slope.msh"; or "extrusion" (below)
+type = "box"                       # or: type = "gmsh", file = "slope.msh"; or "extrusion" (below)
 origin = [0.0, 0.0, 0.0]
 size = [40.0, 0.5, 40.0]
-zones = [80, 1, 80]
+cells = [80, 1, 80]
 
 [settings]
 gravity = [0.0, 0.0, -9.81]
 damping = 0.8                        # local damping coefficient (default 0.8)
 check_interval = 50                  # steps between convergence checks
 
-[[group]]                            # zone groups by range (applied in order)
+[[group]]                            # cell groups by region (applied in order)
 name = "tunnel"
-range = { cylinder = { a = [20.0, -1.0, 20.0], b = [20.0, 1.5, 20.0], radius = 3.0 } }
+region = { cylinder = { a = [20.0, -1.0, 20.0], b = [20.0, 1.5, 20.0], radius = 3.0 } }
 
 [[material]]
 name = "rock"
-model = "mohr-coulomb"               # or "elastic", "strain-softening", "hoek-brown", "ubiquitous-joint", "cam-clay",
-                                     # "drucker-prager", "double-yield", "burgers", "burgers-mohr", "power", "power-mohr",
-                                     # "finn", "null"
+model = "mohr-coulomb"               # or "elastic", "strain-softening", "hoek-brown", "weak-plane", "cam-clay",
+                                     # "drucker-prager", "mohr-coulomb-cap", "burgers", "burgers-mohr", "power", "power-mohr",
+                                     # "byrne", "none"
 density = 2500.0
 young = 2.0e9                        # or bulk = ..., shear = ...
 poisson = 0.3
@@ -348,29 +350,29 @@ tension = 5.0e4                      # capped at cohesion / tan(friction)
 
 [[interface]]                        # contact surface along faces, see below
 name = "fault"
-range = { x = [20.0, 20.0], z = [0.0, 15.0] }
+region = { x = [20.0, 20.0], z = [0.0, 15.0] }
 normal_stiffness = 1.0e10            # Pa/m
 shear_stiffness = 1.0e10
 friction = 25.0                      # degrees
 
 [history]
 interval = 200                       # steps between records
-points = [[20.0, 0.0, 23.0]]         # displacement of the nearest grid points
-forces = [{ name = "base", range = { z = [0.0, 0.0] } }]  # total force on grid points
+points = [[20.0, 0.0, 23.0]]         # displacement of the nearest nodes
+forces = [{ name = "base", region = { z = [0.0, 0.0] } }]  # total force on nodes
 structure_points = [[20.0, 0.0, 26.0]]  # displacement of the nearest structure nodes
 
 [[stage]]
 name = "initial"
-assign = [{ material = "rock" }]     # no range: all zones
+assign = [{ material = "rock" }]     # no region: all cells
 fix = [
-  { range = { z = [0.0, 0.0] }, dof = "xyz" },
-  { range = { x = [0.0, 0.0] }, dof = "x" },
+  { region = { z = [0.0, 0.0] }, dof = "xyz" },
+  { region = { x = [0.0, 0.0] }, dof = "x" },
 ]
 solve = { ratio = 1.0e-5 }           # default; max_steps defaults to 200000
 
 [[stage]]
 name = "excavate"
-assign = [{ material = "null", range = { group = "tunnel" } }]
+assign = [{ material = "none", region = { group = "tunnel" } }]
 reset_displacement = true
 solve = { ratio = 1.0e-5, max_steps = 60000 }
 ```
@@ -379,33 +381,33 @@ Stage entries:
 
 | key | meaning |
 |-----|---------|
-| `assign` | `{ material, range }`: assign a material (or `"null"`) to zones |
-| `fix` | `{ range, dof, velocity }`: fix components (`"x"`, `"yz"`, ...); optional prescribed velocity `[vx, vy, vz]` per step |
-| `free` | `{ range, dof }`: release fixed components |
-| `pressure` | `{ range, value, elevation }`: normal pressure on boundary faces whose grid points are all in the range (positive pushes into the material); `value` may be `[value, gradient]` in z from `elevation`, at the face centroid, for water loads |
+| `assign` | `{ material, region }`: assign a material (or `"none"`) to cells |
+| `fix` | `{ region, dof, velocity }`: fix components (`"x"`, `"yz"`, ...); optional prescribed velocity `[vx, vy, vz]` per step |
+| `free` | `{ region, dof }`: release fixed components |
+| `pressure` | `{ region, value, elevation }`: normal pressure on boundary faces whose nodes are all in the region (positive pushes into the material); `value` may be `[value, gradient]` in z from `elevation`, at the face centroid, for water loads |
 | `reset_displacement` | set displacements to zero before solving |
-| `initial_stress` | list of `{ range, elevation, xx, yy, zz, xy, yz, zx, k0 }`: set zone stresses directly, see below |
+| `initial_stress` | list of `{ region, elevation, xx, yy, zz, xy, yz, zx, k0 }`: set cell stresses directly, see below |
 | `water_table` | elevation of a horizontal water table, or points `[[x, z], ...]` of one varying along x: hydrostatic pore pressures below it, see below |
-| `pore_pressure` | list of `{ range, elevation, value, fix }`: set grid-point pore pressures directly (`value` or `[value, gradient]` in z); `fix = true` holds them during flow, `false` releases them |
-| `seepage` | list of `{ range }`: seepage faces, where water can leave but the pore pressure cannot rise above 0 |
-| `well` | list of `{ range, rate }`: water injected (or pumped, negative) at the grid points in the range, `rate` in total (m³/s), see below |
-| `recharge` | list of `{ range, value }`: water entering through boundary faces whose grid points are all in the range (m/s), see below |
+| `pore_pressure` | list of `{ region, elevation, value, fix }`: set node pore pressures directly (`value` or `[value, gradient]` in z); `fix = true` holds them during flow, `false` releases them |
+| `seepage` | list of `{ region }`: seepage faces, where water can leave but the pore pressure cannot rise above 0 |
+| `well` | list of `{ region, rate }`: water injected (or pumped, negative) at the nodes in the region, `rate` in total (m³/s), see below |
+| `recharge` | list of `{ region, value }`: water entering through boundary faces whose nodes are all in the region (m/s), see below |
 | `flow` | `{ ratio, max_steps }` for steady groundwater flow before `solve`, or `{ time }` for transient flow over that many seconds, see below |
 | `undrained` | `true`: `solve` (or `dynamic`) without drainage, the pore pressures following the volume change of the skeleton |
 | `consolidation` | `{ time, ratio, max_steps }`: flow and deformation coupled for that many seconds before `solve`, see below |
 | `dynamic` | `{ time, rayleigh, local_damping, time_step }`: dynamic analysis for that many seconds instead of `solve`, see below |
 | `creep` | `{ time, time_step, max_time_step, ratio }`: creep for that many seconds instead of `solve`, see below |
-| `quiet` | list of `{ range, velocity, motion, dof }`: quiet (absorbing) boundaries during a dynamic stage, optionally with an input wave |
-| `free_field` | list of `{ range, dof }`: free-field sides during a dynamic stage, see below |
+| `absorbing` | list of `{ region, velocity, motion, dof }`: absorbing boundaries during a dynamic stage, optionally with an input wave |
+| `free_field` | list of `{ region, dof }`: free-field sides during a dynamic stage, see below |
 | `interface` | list of `{ name, normal_stiffness, shear_stiffness, friction, cohesion, dilation, tension }`: new properties of interfaces from this stage on (those not given keep their values) |
 | `install`, `uninstall` | names of structures to install or remove at the start of the stage |
-| `structure_fix` | list of `{ structure, range, dof, rotation, velocity }`: fix translations (`dof`) and rotations (`rotation`, about `"x"`, ...) of structure nodes in the range, optionally with a prescribed velocity; `""` releases them |
-| `structure_load` | list of `{ structure, range, force, moment }`: force and moment on each structure node in the range (replacing earlier ones) |
+| `structure_fix` | list of `{ structure, region, dof, rotation, velocity }`: fix translations (`dof`) and rotations (`rotation`, about `"x"`, ...) of structure nodes in the region, optionally with a prescribed velocity; `""` releases them |
+| `structure_load` | list of `{ structure, region, force, moment }`: force and moment on each structure node in the region (replacing earlier ones) |
 | `large_strain` | `true`: large strain from this stage on, `false`: small strain again (default: as the stage before; small strain at first), see below |
-| `temperature` | list of `{ range, elevation, value, fix }`: set grid-point temperatures (`value` or `[value, gradient]` in z); `fix = true` holds them during heat conduction, `false` releases them |
-| `heat_flux` | list of `{ range, value }`: heat flux into the material (W/m²) through boundary faces whose grid points are all in the range; 0 removes it |
-| `convection` | list of `{ range, coefficient, temperature }`: convection through boundary faces, flux h (T_ambient − T); coefficient 0 removes it |
-| `heat_source` | list of `{ range, power }`: heat source in zones (W/m³) |
+| `temperature` | list of `{ region, elevation, value, fix }`: set node temperatures (`value` or `[value, gradient]` in z); `fix = true` holds them during heat conduction, `false` releases them |
+| `heat_flux` | list of `{ region, value }`: heat flux into the material (W/m²) through boundary faces whose nodes are all in the region; 0 removes it |
+| `convection` | list of `{ region, coefficient, temperature }`: convection through boundary faces, flux h (T_ambient − T); coefficient 0 removes it |
+| `heat_source` | list of `{ region, power }`: heat source in cells (W/m³) |
 | `thermal` | `{ ratio, max_steps }` for steady heat conduction before `solve`, or `{ time }` for transient conduction over that many seconds, see below |
 | `solve` | `{ ratio, max_steps }` to solve to equilibrium, or `{ steps }` for a fixed number of steps |
 | `factor_of_safety` | instead of `solve`: the factor of safety by strength reduction, see below |
@@ -418,30 +420,30 @@ A mesh of type `extrusion` is a cross-section in the x-z plane (z up)
 extruded along y, as for tunnels, slopes and other models of constant
 section. The cross-section is made of quadrilateral blocks between
 `points` ([x, z]); each block has four `corners` (point indices, in order
-around it), `zones` along its first side (corners 0 to 1, and 3 to 2) and
+around it), `cells` along its first side (corners 0 to 1, and 3 to 2) and
 its second side (1 to 2, and 0 to 3), an optional size `ratio` of
-consecutive zones along them (zones grow by the ratio from corner 0), and
-the zone `group` of its zones. Sides listed in `arcs` are circular (the
+consecutive cells along them (cells grow by the ratio from corner 0), and
+the cell `group` of its cells. Sides listed in `arcs` are circular (the
 shorter arc around `center`, as far from both points). Blocks meet at
-whole sides and share their grid points there, so a shared side must be
-split alike by both blocks (the same zones, and the ratio in the same
+whole sides and share their nodes there, so a shared side must be
+split alike by both blocks (the same cells, and the ratio in the same
 direction); the inside of each block follows its four sides. `extrude`
-gives the extent along y, its zones and their ratio. The model builder
+gives the extent along y, its cells and their ratio. The model builder
 draws and edits these meshes (see the interface above).
 
 ```toml
 [mesh]                               # a quarter of a ring, radii 1 and 10, 1 m thick
 type = "extrusion"
 points = [[1.0, 0.0], [10.0, 0.0], [0.0, 10.0], [0.0, 1.0]]
-blocks = [{ corners = [0, 1, 2, 3], zones = [20, 16], ratio = [1.15, 1.0], group = "rock" }]
+blocks = [{ corners = [0, 1, 2, 3], cells = [20, 16], ratio = [1.15, 1.0], group = "rock" }]
 arcs = [{ points = [1, 2], center = [0.0, 0.0] }, { points = [0, 3], center = [0.0, 0.0] }]
-extrude = { y = [0.0, 1.0], zones = 1 }
+extrude = { y = [0.0, 1.0], cells = 1 }
 ```
 
 ### Strain softening
 
 A `strain-softening` material is Mohr-Coulomb with properties that follow
-tables of the zone's accumulated plastic strain: points `[strain, value]`,
+tables of the cell's accumulated plastic strain: points `[strain, value]`,
 linear in between and constant beyond the last point. Cohesion, friction
 and dilation (degrees) follow the plastic shear strain, the tensile strength
 the plastic tensile strain; a property without a table keeps its constant
@@ -461,12 +463,12 @@ dilation_table = [[0.0, 10.0], [0.01, 0.0]]
 tension_table = [[0.0, 1.0e5], [0.001, 0.0]]
 ```
 
-The plastic shear strain increment of a zone is √(½ Σ (Δεᵢᵖ − Δεₘᵖ)²) over
+The plastic shear strain increment of a cell is √(½ Σ (Δεᵢᵖ − Δεₘᵖ)²) over
 the principal plastic strain increments (Δεₘᵖ their mean), the plastic
 tensile strain increment is the plastic strain across the tension cutoff;
-both are averaged over the zone and written to the result files
+both are averaged over the cell and written to the result files
 (`plastic_shear_strain`, `plastic_tensile_strain`, also for Mohr-Coulomb
-zones). A zone that gets a different material starts again from zero.
+cells). A cell that gets a different material starts again from zero.
 
 ### Hoek-Brown
 
@@ -491,22 +493,22 @@ disturbance = 0.0
 dilation = 5.0
 ```
 
-### Ubiquitous joints
+### Weak plane
 
-A `ubiquitous-joint` material is Mohr-Coulomb rock (`cohesion`, `friction`,
-`dilation`, `tension`) with a weak plane in every zone, such as bedding or
+A `weak-plane` material is Mohr-Coulomb rock (`cohesion`, `friction`,
+`dilation`, `tension`) with a weak plane in every cell, such as bedding or
 foliation. The plane is given by `joint_dip` (0 to 90°) and
 `joint_dip_direction` (degrees clockwise from the y axis seen from above, so
 90 dips toward +x), with its strength `joint_cohesion`, `joint_friction`,
 `joint_dilation` (degrees) and `joint_tension` (capped at cohesion / tan
 friction). Each step corrects the rock first, then slip and opening on the
-plane. Zones slipping or opening on the plane have their own plastic
+plane. Cells slipping or opening on the plane have their own plastic
 states in the result files.
 
 ```toml
 [[material]]
 name = "shale"
-model = "ubiquitous-joint"
+model = "weak-plane"
 density = 2400.0
 young = 1.0e9
 poisson = 0.25
@@ -532,10 +534,10 @@ swelling lines in v against ln p, `critical_state_ratio` (M), the specific
 volume `reference_volume` on the normal consolidation line at
 `reference_pressure` (p₁), and `preconsolidation_pressure`.
 
-Each zone sets pc and v from its stresses the first time it is computed:
+Each cell sets pc and v from its stresses the first time it is computed:
 pc is `preconsolidation_pressure`, or larger if the stresses lie outside
 that yield surface, and v is that of the swelling line through pc and p.
-The clay has no strength without confinement, so give the zones their
+The clay has no strength without confinement, so give the cells their
 stresses with `initial_stress` in the stage that assigns the material.
 Results include `preconsolidation_pressure` and `specific_volume`.
 
@@ -578,22 +580,22 @@ friction = 30.0
 fit = "plane-strain"
 ```
 
-### Double yield
+### Mohr-Coulomb cap
 
-A `double-yield` material is a strain-softening Mohr-Coulomb material (the
+A `mohr-coulomb-cap` material is a strain-softening Mohr-Coulomb material (the
 same keys and tables) with a volumetric cap: its mean pressure p
 (compression positive) stays at most the cap pressure, which follows
 `cap_table`, points `[plastic volumetric strain, cap pressure]` (compaction
 positive, linear in between and constant beyond the last point). Pressure
 beyond the cap compacts the material plastically (associated flow at the
 cap: volume only) and the cap hardens along the table. Results include
-`cap_pressure` and `plastic_volumetric_strain`, and the zone state shows
+`cap_pressure` and `plastic_volumetric_strain`, and the cell state shows
 yield on the cap.
 
 ```toml
 [[material]]
 name = "backfill"
-model = "double-yield"
+model = "mohr-coulomb-cap"
 density = 1800.0
 young = 1.0e8
 poisson = 0.25
@@ -602,9 +604,9 @@ friction = 32.0
 cap_table = [[0.0, 2.0e5], [0.05, 1.0e6], [0.1, 4.0e6]]
 ```
 
-### Finn (liquefaction)
+### Byrne (liquefaction)
 
-A `finn` material is Mohr-Coulomb (the same keys) whose volume compacts
+A `byrne` material is Mohr-Coulomb (the same keys) whose volume compacts
 under cyclic shear, after Byrne (1991): a cycle of shear strain amplitude
 γ compacts it by Δεvd = C1 γ exp(−C2 εvd / γ), with εvd the compaction so
 far. Give `c1` (and `c2`, default 0.4 / C1), or instead `relative_density`
@@ -612,13 +614,13 @@ far. Give `c1` (and `c2`, default 0.4 / C1), or instead `relative_density`
 only (the steps of a static solution are no loading history); in other
 stages the material is Mohr-Coulomb.
 
-Each zone follows the change e of its deviatoric strain since the last
+Each cell follows the change e of its deviatoric strain since the last
 reversal through the distance r = √(2 e : e) (in simple shear, the change
 of the engineering shear strain). A reversal is r coming back by more
 than 1% of its largest value r_max; that half cycle had the amplitude g =
-r_max / 2 and compacts the zone by ½ C1 g exp(−C2 εvd / g), half the
+r_max / 2 and compacts the cell by ½ C1 g exp(−C2 εvd / g), half the
 compaction of a cycle, and the next half cycle starts at the turning
-point. The compaction strains the zone as a cooling would: held at
+point. The compaction strains the cell as a cooling would: held at
 constant volume, its mean effective stress falls by K Δεvd; undrained
 (`undrained = true`), the pore water resists the volume change and the
 pore pressure rises instead, by (Kw / n) K Δεvd / (M + Kw / n) under a
@@ -628,7 +630,7 @@ constant vertical stress (M the constrained modulus). Results include
 ```toml
 [[material]]
 name = "loose_sand"
-model = "finn"
+model = "byrne"
 density = 1900.0
 young = 5.0e7
 poisson = 0.3
@@ -682,7 +684,7 @@ creep = { time = 3.15e7, time_step = 100.0, max_time_step = 1.0e4 }
 
 ### Initial stresses
 
-`initial_stress` sets the stresses of the zones in a range (zones with a
+`initial_stress` sets the stresses of the cells in a region (cells with a
 material, by centroid) without solving, for example in-situ stresses.
 Each component is a value, or `[value, gradient]` for value + gradient ×
 (z − `elevation`); `k0` gives `xx` and `yy`, where not given, as k0 × `zz`.
@@ -692,8 +694,8 @@ order, so layered ground is one entry per layer:
 ```toml
 initial_stress = [
   # 5 m of soil (unit weight 17.66 kN/m3) on rock (21.58 kN/m3), surface at z = 30
-  { range = { z = [25.0, 30.0] }, elevation = 30.0, zz = [0.0, 17658.0], k0 = 0.5 },
-  { range = { z = [0.0, 25.0] }, elevation = 25.0, zz = [-88290.0, 21582.0], k0 = 0.8 },
+  { region = { z = [25.0, 30.0] }, elevation = 30.0, zz = [0.0, 17658.0], k0 = 0.5 },
+  { region = { z = [0.0, 25.0] }, elevation = 25.0, zz = [-88290.0, 21582.0], k0 = 0.8 },
 ]
 ```
 
@@ -702,17 +704,17 @@ in equilibrium; a following `solve` confirms it in a few steps.
 
 ### Pore water
 
-Pore pressures (compression positive) belong to the grid points; a zone's
-pore pressure is the mean of its grid points' values. Zones carry
+Pore pressures (compression positive) belong to the nodes; a cell's
+pore pressure is the mean of its nodes' values. Cells carry
 effective stresses: every constitutive model works with the effective
-stress σ′ = σ + p, and the zone forces come from the total stress σ. The
+stress σ′ = σ + p, and the cell forces come from the total stress σ. The
 result files hold the total `stress` and `principal_stress`, and for models
 with pore water also `effective_stress`, `pore_pressure` and `saturation`.
 
-`water_table` sets the pore pressure of every grid point to ρw g × depth
+`water_table` sets the pore pressure of every node to ρw g × depth
 below the table (0 above it) and the saturation to 1 below and 0 above;
-`pore_pressure` entries then set values in ranges (those grid points
-become saturated). A zone weighs `density` (the dry density) plus
+`pore_pressure` entries then set values in regions (those nodes
+become saturated). A cell weighs `density` (the dry density) plus
 `porosity` (default 0.5) × saturation × ρw, with ρw from
 
 ```toml
@@ -726,14 +728,14 @@ ground or against a face is a `pressure` with a gradient, for example a
 reservoir 10 m deep against the face x = 0:
 
 ```toml
-pressure = [{ range = { x = [0.0, 0.0] }, value = [98100.0, -9810.0], elevation = 0.0 }]
+pressure = [{ region = { x = [0.0, 0.0] }, value = [98100.0, -9810.0], elevation = 0.0 }]
 ```
 
 Without `flow`, pore pressures stay as set.
 
 ### Groundwater flow
 
-A stage with `flow` first lets the water flow through the zones at fixed
+A stage with `flow` first lets the water flow through the cells at fixed
 effective stresses, then solves the mechanics with the pore pressures and
 saturation it leaves (`solve = { steps = 0 }` for flow only). The Darcy
 flux is −k kᵣ (∇p − ρw g), with `hydraulic_conductivity` K (m/s, so k = K /
@@ -743,53 +745,53 @@ instead (saturation below 1, relative permeability kᵣ = s² (3 − 2s),
 weighted upstream), which forms the phreatic surface of unconfined flow.
 
 - `flow = { ratio = 1.0e-6 }` (the default ratio) solves for the steady
-  state: the flow ratio, the net inflow over the gross inflow at the grid
-  points plus the flow the water's weight drives through them at full
+  state: the flow ratio, the net inflow over the gross inflow at the
+  nodes plus the flow the water's weight drives through them at full
   permeability, must fall to `ratio` (within `max_steps`, default
   1 000 000).
 - `flow = { time = 3600.0 }` follows the transient flow for that many
   seconds, with the storage of the pores from the water's bulk modulus
   (`[water] bulk`, default 2.0e9 Pa) on a rigid skeleton.
 
-Grid points with `pore_pressure ... fix = true` keep their pore pressure
-and supply or take any water; `seepage` grid points let water leave where
+Nodes with `pore_pressure ... fix = true` keep their pore pressure
+and supply or take any water; `seepage` nodes let water leave where
 it reaches them saturated (the downstream face of a dam above the
 tailwater). Each flow reports the steps, the ratio, and the water entering
-and leaving at those grid points (m³/s), on the console and in `run.json`.
+and leaving at those nodes (m³/s), on the console and in `run.json`.
 
 Wells and recharge supply or take water (they stay until a later stage
-changes them; 0 removes them): `well = [{ range, rate }]` injects `rate`
-(m³/s; negative pumps) shared equally among the grid points in the range,
-for example the grid points along a well screen; `recharge = [{ range,
+changes them; 0 removes them): `well = [{ region, rate }]` injects `rate`
+(m³/s; negative pumps) shared equally among the nodes in the region,
+for example the nodes along a well screen; `recharge = [{ region,
 value }]` lets `value` (m/s, volume per unit area and time) enter through
-the boundary faces whose grid points are all in the range, for example
+the boundary faces whose nodes are all in the region, for example
 rainfall infiltrating the ground surface.
 
 ```toml
-well = [{ range = { cylinder = { a = [0.0, 0.0, -20.0], b = [0.0, 0.0, -10.0], radius = 0.1 } }, rate = -0.002 }]
-recharge = [{ range = { z = [0.0, 0.0] }, value = 1.0e-8 }]
+well = [{ region = { cylinder = { a = [0.0, 0.0, -20.0], b = [0.0, 0.0, -10.0], radius = 0.1 } }, rate = -0.002 }]
+recharge = [{ region = { z = [0.0, 0.0] }, value = 1.0e-8 }]
 ```
 
 #### Unsaturated flow
 
 A material with a `retention` curve holds water above the water table by
-suction: its unsaturated grid points have negative pore pressures, and
+suction: its unsaturated nodes have negative pore pressures, and
 their saturation follows the van Genuchten curve S = Sᵣ + (1 − Sᵣ) Sₑ with
 Sₑ = (1 + (α ψ)ⁿ)^−(1 − 1/n) at suction ψ (the negative pore pressure; α in
 1/Pa, the value per meter of head divided by ρw g). The relative
 permeability is Mualem's, kᵣ = √Sₑ (1 − (1 − Sₑ^(1/m))^m)² with m = 1 − 1/n.
-A grid point between materials takes the curve of the first of them (in the
+A node between materials takes the curve of the first of them (in the
 order of the model file). Suction acts on the skeleton times the
 saturation (Bishop's effective stress with χ = S), and the water adds its
 weight in proportion to the saturation. `water_table` sets the hydrostatic
-suction above the table on grid points with a curve, and `pore_pressure`
+suction above the table on nodes with a curve, and `pore_pressure`
 with a negative value sets the saturation of the curve.
 
-Transient flow keeps the water balance of each grid point (the water per
+Transient flow keeps the water balance of each node (the water per
 unit pore volume, S (1 + p / Kw), changes by the inflow, solved for p), at
 the time step of saturated pores; the curve stops at the effective
 saturation where its storage falls below half that of saturated pores,
-which bounds the suction. Steady flow moves each grid point's pressure by
+which bounds the suction. Steady flow moves each node's pressure by
 its net inflow over its conductance with the relative permeability.
 
 ```toml
@@ -810,10 +812,10 @@ retention = { alpha = 1.0e-4, n = 1.8, residual = 0.1 }   # alpha 0.98 per m of 
 # Seepage through a dam: reservoir 8 m deep at x = 0, tailwater 2 m at x = 10
 water_table = 8.0
 pore_pressure = [
-  { range = { x = [0.0, 0.0], z = [0.0, 8.0] }, value = [78480.0, -9810.0], fix = true },
-  { range = { x = [10.0, 10.0], z = [0.0, 2.0] }, value = [19620.0, -9810.0], fix = true },
+  { region = { x = [0.0, 0.0], z = [0.0, 8.0] }, value = [78480.0, -9810.0], fix = true },
+  { region = { x = [10.0, 10.0], z = [0.0, 2.0] }, value = [19620.0, -9810.0], fix = true },
 ]
-seepage = [{ range = { x = [10.0, 10.0], z = [2.0, 10.0] } }]
+seepage = [{ region = { x = [10.0, 10.0], z = [2.0, 10.0] } }]
 flow = {}
 solve = { steps = 0 }
 ```
@@ -823,7 +825,7 @@ solve = { steps = 0 }
 With `undrained = true` a stage's `solve` lets no water move: the water
 expelled by the skeleton's volume change raises the pore pressures by its
 volume over the storage of the pores (pore volume / bulk modulus of the
-water), so the zones respond with the undrained bulk modulus K + Kw / n (in
+water), so the cells respond with the undrained bulk modulus K + Kw / n (in
 saturated pores: set them with `water_table` or `pore_pressure`; in
 unsaturated pores the saturation changes instead).
 `consolidation = { time = ... }` couples flow and deformation over that
@@ -835,7 +837,7 @@ layer undrained, then lets it consolidate:
 ```toml
 [[stage]]
 name = "load"
-pressure = [{ range = { z = [10.0, 10.0] }, value = 1.0e5 }]
+pressure = [{ region = { z = [10.0, 10.0] }, value = 1.0e5 }]
 undrained = true
 
 [[stage]]
@@ -855,7 +857,7 @@ the time.
 ### Dynamic analysis
 
 A stage with `dynamic = { time = ... }` follows the motion in real time
-instead of solving to equilibrium: grid-point masses from the densities
+instead of solving to equilibrium: node masses from the densities
 (with the pore water's weight, as for gravity), and a time step of 0.9
 times the largest stable one (or `time_step`, which must not exceed it).
 Velocities start from rest (after a static stage; one dynamic stage after
@@ -868,44 +870,44 @@ undrained. Every material needs a `density`.
   critical damping fraction at that frequency (Hz) from mass- and
   stiffness-proportional damping; the stiffness part lowers the stable time
   step. `local_damping` (default 0) applies local damping instead.
-- Quiet boundaries (`quiet`): dashpots of normal and shear impedance
-  ρ Cp and ρ Cs on the boundary faces in the range absorb waves. Their grid
-  points are free during the stage and hold the reactions they had, so a
+- Absorbing boundaries (`absorbing`): dashpots of normal and shear impedance
+  ρ Cp and ρ Cs on the boundary faces in the region absorb waves. Their
+  nodes are free during the stage and hold the reactions they had, so a
   model in equilibrium stays at rest. An input `velocity` (scaled by a
   `motion`) enters through them as the stress 2 ρ C × velocity: the
   incoming wave of a base that also lets waves out. `dof` (default
-  `"xyz"`) limits the components the boundary frees and absorbs; its grid
-  points keep their fixities of the others, as the rollers of a column's
+  `"xyz"`) limits the components the boundary frees and absorbs; its
+  nodes keep their fixities of the others, as the rollers of a column's
   base under a vertical wave (`dof = "z"`). Where faces of different
   directions meet (edges and corners), each face adds its own dashpots.
-- Free field (`free_field`): the sides in the ranges behave as if the
+- Free field (`free_field`): the sides in the regions behave as if the
   ground went on beyond them. A one-dimensional free-field column of the
   same layers is stepped along with the grid (on every rank alike), and the
-  sides' grid points receive its stresses on their faces and dashpots on
+  sides' nodes receive its stresses on their faces and dashpots on
   their velocity relative to it, so waves leaving the model pass out while
   the column's own motion reaches the sides undisturbed. The column's
-  levels are the elevations of the sides' grid points (merged where they
-  lie closer than the time step allows), each of its zones takes the
-  elastic properties and density of the side zone nearest its middle (with
+  levels are the elevations of the sides' nodes (merged where they
+  lie closer than the time step allows), each of its cells takes the
+  elastic properties and density of the side cell nearest its middle (with
   the water's stiffness when undrained), and its base follows the model's
-  base (the same quiet input or prescribed velocity). The column is linear
+  base (the same absorbing input or prescribed velocity). The column is linear
   elastic with the stage's damping and starts at rest: it carries the
-  changes of the stage, while the sides' grid points hold the reactions
-  they had, as on quiet boundaries. Grid points at the column's base keep
+  changes of the stage, while the sides' nodes hold the reactions
+  they had, as on absorbing boundaries. Nodes at the column's base keep
   the base's condition; `dof` (default `"xyz"`) limits the components the
-  free field frees and drives, as for quiet boundaries. It suits sides of
+  free field frees and drives, as for absorbing boundaries. It suits sides of
   horizontal layers under vertically traveling waves.
 - Pore water: with `undrained = true` the pore pressures follow the
   volume change of every step, as in undrained loading (see above), so
   compression waves travel at the undrained speed
   √((K + 4G/3 + Kw / n) / ρ) and raise the pore pressures. The time step
-  accounts for the stiffness of the water, and quiet boundaries take the
-  undrained impedance at saturated grid points. Water takes no tension
+  accounts for the stiffness of the water, and absorbing boundaries take the
+  undrained impedance at saturated nodes. Water takes no tension
   without a retention curve: where a wave lowers the pore pressure below
   zero the pores desaturate instead (start from a positive pore pressure
   where that matters). A lower `[water] bulk` gives larger time steps.
 - Time functions: `[[motion]]` tables scale prescribed velocities (`fix`
-  with `motion`), quiet-boundary inputs and pressures (`pressure` with
+  with `motion`), absorbing-boundary inputs and pressures (`pressure` with
   `motion`; such pressures act in dynamic stages only, as do prescribed
   velocities with a motion). Their time counts from the start of the
   stage.
@@ -918,7 +920,7 @@ points = [[0.0, 0.0], [0.025, 1.0], [0.05, 0.0]]   # [time, value], 0 outside
 
 [[stage]]
 name = "earthquake"
-quiet = [{ range = { z = [0.0, 0.0] }, velocity = [0.1, 0.0, 0.0], motion = "pulse" }]
+absorbing = [{ region = { z = [0.0, 0.0] }, velocity = [0.1, 0.0, 0.0], motion = "pulse" }]
 dynamic = { time = 5.0, rayleigh = { fraction = 0.05, frequency = 2.0 } }
 ```
 
@@ -928,9 +930,9 @@ history points and the time.
 ### Interfaces
 
 An `[[interface]]` is a contact surface along interior faces of the mesh:
-the faces between zones of two groups (`between = ["a", "b"]`), the faces
-whose grid points all lie in a `range` (by position: `x`, `y`, `z`,
-`cylinder`, `sphere`), or the faces that meet both. The grid points on
+the faces between cells of two groups (`between = ["a", "b"]`), the faces
+whose nodes all lie in a `region` (by position: `x`, `y`, `z`,
+`cylinder`, `sphere`), or the faces that meet both. The nodes on
 these faces are separated into one copy per side, so the sides can slide
 and open, and each pair of copies is joined by springs:
 
@@ -949,7 +951,7 @@ and open, and each pair of copies is joined by springs:
 ```toml
 [[interface]]
 name = "base"
-between = ["footing", "soil"]   # and/or range = { z = [0.0, 0.0] }
+between = ["footing", "soil"]   # and/or region = { z = [0.0, 0.0] }
 normal_stiffness = 1.0e9        # stress per unit relative displacement (Pa/m)
 shear_stiffness = 1.0e9
 friction = 25.0                 # degrees (default 0)
@@ -959,15 +961,15 @@ tension = 0.0                   # Pa (default 0)
 ```
 
 Where an interface ends inside the mesh, or meets another interface, the
-grid points are separated only between zones that the interfaces part.
+nodes are separated only between cells that the interfaces part.
 The stiffnesses should be high enough that the interface adds little
-deformation, but each order of magnitude above the zones' stiffness slows
-convergence; ten times the largest (K + 4G/3) / Δz of the zones next to
+deformation, but each order of magnitude above the cells' stiffness slows
+convergence; ten times the largest (K + 4G/3) / Δz of the cells next to
 the interface (Δz: their smallest width normal to it) is a common choice.
-An interface carries no load while the zones on either side are null, and
-the faces of a side whose other side is null are boundary faces (pressure
-acts on them). Fixities and other grid-point ranges select the copies of
-both sides by position; select one side by its zone group (`range = {
+An interface carries no load while the cells on either side are empty, and
+the faces of a side whose other side is empty are boundary faces (pressure
+acts on them). Fixities and other node regions select the copies of
+both sides by position; select one side by its cell group (`region = {
 group = "footing" }`). Pore water does not flow across an interface.
 
 Results add the point arrays `interface_normal_stress`,
@@ -982,10 +984,10 @@ viewing the interfaces inside the model.
 #### Large sliding and separate grids
 
 With `sliding = "large"` (default `"small"`: the fixed pairs above) an
-interface is a contact that follows the sliding: the grid points of the
+interface is a contact that follows the sliding: the nodes of the
 first group's faces (contact points) meet the faces of the second group
 (targets) wherever the sides have moved, so a side can slide past many
-zones, off the end of the other (its contact points are then free) and
+cells, off the end of the other (its contact points are then free) and
 onto other faces. Every step each contact point finds the nearest target
 face that faces it (within half the width of a target face). Its normal
 stress is kn times the penetration (the gap along the target's normal,
@@ -995,12 +997,12 @@ contact point takes the force (the stresses times its share of the area of
 its faces) and the corners of the target face the opposite, by their
 weights at the nearest point, so the sides need not match.
 
-The contact surfaces are the faces of the two groups' non-null zones on
-the boundary of the grid, or of their side of the interface, whose grid
-points all lie in the `range`; without a `range`, the faces between the
+The contact surfaces are the faces of the two groups' non-empty cells on
+the boundary of the grid, or of their side of the interface, whose
+nodes all lie in the `region`; without a `region`, the faces between the
 groups. So one interface handles the sides of a mesh that it separates and
-grids that share no grid points (a Gmsh mesh of separate volumes, where the
-`range` gives the faces that may touch). Only surfaces in contact when the
+grids that share no nodes (a Gmsh mesh of separate volumes, where the
+`region` gives the faces that may touch). Only surfaces in contact when the
 interface becomes active have a tensile strength (`tension`); surfaces
 apart then carry compression only.
 
@@ -1008,7 +1010,7 @@ apart then carry compression only.
 [[interface]]
 name = "fault"
 between = ["hanging", "foot"]   # contact points on the first group's faces
-range = { z = [-1.0, 1.0] }     # faces that may touch (default: those between the groups)
+region = { z = [-1.0, 1.0] }     # faces that may touch (default: those between the groups)
 sliding = "large"
 normal_stiffness = 1.0e10
 shear_stiffness = 1.0e10
@@ -1016,14 +1018,14 @@ friction = 30.0
 ```
 
 Make the two groups part the grid along the whole surface where the sides
-may slide (put the null zones beside a sliding block into its group): where
-zones of other groups join the sides around the end of the faces between
-the groups, the grid points there stay joined, as for small sliding, and
-pin the sides together. Every rank holds the contact grid points of the
+may slide (put the empty cells beside a sliding block into its group): where
+cells of other groups join the sides around the end of the faces between
+the groups, the nodes there stay joined, as for small sliding, and
+pin the sides together. Every rank holds the contact nodes of the
 whole model and computes the contacts alike from their velocities,
 gathered every step (as for the structures), so results do not depend on
-the number of ranks; the work grows with the number of contact grid
-points, so keep the `range` close to the surfaces that may touch. The
+the number of ranks; the work grows with the number of contact
+nodes, so keep the `region` close to the surfaces that may touch. The
 contact points carry the interface arrays of the results, `run.json`
 counts them instead of pairs, and the interface faces file holds the
 contact faces of both sides (cell array `side`: 1 first group, 2 second; 0
@@ -1035,11 +1037,11 @@ A `[[structure]]` is a set of elements along polylines (each segment
 between consecutive points split into `segments` elements) or on surfaces
 (see below); the lines or surfaces of one structure share coincident
 nodes. Its nodes have three translations and three rotations (geogrids:
-translations only). Each node is linked to the non-null zone it lies in
+translations only). Each node is linked to the non-empty cell it lies in
 (the one with the lowest index on shared faces) and moves with the point
-of that zone as follows:
+of that cell as follows:
 
-| type | element | link to the zone |
+| type | element | link to the cell |
 |------|---------|------------------|
 | `cable` | bar: axial force only, elastic up to `yield_tension` and `yield_compression` | rigid normal to the cable; along it the grout springs of `coupling` (rigid without) |
 | `beam` | three-dimensional Euler-Bernoulli beam: axial force, shear forces, bending moments, torsion; elastic up to `plastic_moment` in bending | rigid translations, free rotations |
@@ -1081,11 +1083,11 @@ solve = { ratio = 1.0e-5 }
 The coupling springs act per unit length of the structure: stiffness
 (force per unit length per unit relative displacement), and strength
 `cohesion` + σ′ tan(`friction`) × `perimeter`, where σ′ is the effective
-confining stress of the zone normal to the element. Element forces and
+confining stress of the cell normal to the element. Element forces and
 springs are incremental: a structure installed in a deformed model starts
-without load. Nodes outside the non-null zones (in an excavation, or above
+without load. Nodes outside the non-empty cells (in an excavation, or above
 the ground) are free; `structure_fix` and `structure_load` give them (and
-others) supports and loads. A fixed translation no longer follows the zone.
+others) supports and loads. A fixed translation no longer follows the cell.
 
 With `plastic_moment` Mp, beams and piles are elastic-perfectly plastic in
 bending: the bending moment at each element end (the magnitude of its
@@ -1128,14 +1130,14 @@ On surfaces the coupling springs act per unit area: stiffness in Pa/m
 (stress per unit relative displacement) and strengths in Pa, for both
 faces of the sheet together (no `perimeter`). A liner's normal springs
 carry compression without limit and tension up to `normal_cohesion` (the
-liner separating from the zone it is linked to); its shear springs carry
+liner separating from the cell it is linked to); its shear springs carry
 `shear_cohesion` + the normal springs' compression × tan(`shear_friction`).
 A geogrid's shear springs carry `shear_cohesion` + σ′n tan(`shear_friction`),
-where σ′n is the effective stress of its zone normal to the geogrid
+where σ′n is the effective stress of its cell normal to the geogrid
 (compression positive).
 
 Every rank holds all structures and computes them alike, so results do
-not depend on the number of ranks; the zones' motion at the links is
+not depend on the number of ranks; the cells' motion at the links is
 gathered from the ranks that hold them every step. Results of each stage
 add a file `NN_stage_structures.vtu` (lines and triangles, for ParaView)
 with the `axial_force` (tension positive), `shear_force` (local y and z),
@@ -1161,10 +1163,10 @@ Materials conduct heat with `conductivity` (W/(m K)) and store it with
 thermal expansion coefficient (1/K). A stage with `thermal` conducts heat
 before its `solve`: for `time` seconds at the largest stable time step
 (transient), or without `time` until the heat ratio (net over gross heat
-flow at the grid points) falls to `ratio` (steady state). The `solve` then
-brings the mechanics to equilibrium with the new temperatures: each zone
+flow at the nodes) falls to `ratio` (steady state). The `solve` then
+brings the mechanics to equilibrium with the new temperatures: each cell
 strains by `expansion` times the change of its temperature (the mean of its
-grid points) since its stresses last saw it, so a held zone carries
+nodes) since its stresses last saw it, so a held cell carries
 −3 K α ΔT.
 
 ```toml
@@ -1183,20 +1185,20 @@ expansion = 8.0e-6                   # 1/K
 [[stage]]
 name = "initial"
 assign = [{ material = "granite" }]
-temperature = [{ value = [15.0, -0.03] }, { range = { z = [-500.0, -500.0] }, value = 30.0, fix = true }]
+temperature = [{ value = [15.0, -0.03] }, { region = { z = [-500.0, -500.0] }, value = 30.0, fix = true }]
 solve = { ratio = 1.0e-5 }
 
 [[stage]]
 name = "heating"
-heat_source = [{ range = { group = "canister" }, power = 500.0 }]   # W/m3
-convection = [{ range = { z = [0.0, 0.0] }, coefficient = 10.0, temperature = 12.0 }]
+heat_source = [{ region = { group = "canister" }, power = 500.0 }]   # W/m3
+convection = [{ region = { z = [0.0, 0.0] }, coefficient = 10.0, temperature = 12.0 }]
 thermal = { time = 3.15e7 }          # one year
 solve = { ratio = 1.0e-5 }
 ```
 
-Temperatures set with `temperature` strain nothing: the zones take them as
+Temperatures set with `temperature` strain nothing: the cells take them as
 their own. Heat fluxes, convection and sources stay until changed. Results
-add the `temperature` of the grid points, histories `pN_temperature`, and
+add the `temperature` of the nodes, histories `pN_temperature`, and
 `run.json` the steps, time and time step of the conduction. A long heating
 can be split over several stages, each bringing the mechanics to
 equilibrium. Heat does not act on interfaces or structural elements.
@@ -1212,9 +1214,9 @@ volumetric expansion coefficient of the water and α the material's
 expansion = 2.0e-4                   # 1/K, volumetric (default 0)
 ```
 
-The conduction raises the pore pressures of saturated grid points by Kw / n
+The conduction raises the pore pressures of saturated nodes by Kw / n
 times that volume, Kw (βw + 3α (1 − n) / n) ΔT, as if the skeleton were
-held (unsaturated grid points change their saturation instead, and held
+held (unsaturated nodes change their saturation instead, and held
 pore pressures stay). The `solve` then lets the skeleton expand by α ΔT,
 which relieves the pressure undrained: a sample free to expand under a
 constant total stress keeps Kw (βw − 3α) ΔT / (1 + Kw / (n K)). In a
@@ -1223,25 +1225,25 @@ drained stage the pore pressures stay as set.
 ### Large strain
 
 `large_strain = true` in a stage turns large strain on from that stage
-until a later stage sets it to `false`. The grid points then carry their
-coordinates along (x += v Δt at every step), the zones' strain increments
+until a later stage sets it to `false`. The nodes then carry their
+coordinates along (x += v Δt at every step), the cells' strain increments
 and forces come from the moving grid, and the stress of each tetrahedron
 turns with its spin before the constitutive update (Jaumann rate). Every
-50 steps the solver also updates the grid-point masses (from the stiffness
-of the deformed zones and of their stresses), the pressures on faces (they
+50 steps the solver also updates the node masses (from the stiffness
+of the deformed cells and of their stresses), the pressures on faces (they
 follow the faces as they turn and stretch), the normals and areas of the
 interfaces, and the flow data of undrained and consolidation steps. The
-weights keep the zone volumes of the mesh: mass is conserved. Results show
+weights keep the cell volumes of the mesh: mass is conserved. Results show
 the moved grid: the points of the `.vtu` files are its coordinates, and the
 deformed shape in the user interface exaggerates the displacements around
 them.
 
-Stage changes (ranges, and the elevations of water tables, pressures and
+Stage changes (regions, and the elevations of water tables, pressures and
 initial stresses) refer to the mesh's coordinates, those of the model
-file. A range therefore keeps selecting the same zones, grid points and
+file. A region therefore keeps selecting the same cells, nodes and
 faces however the grid moves, and a restart repeats the changes exactly.
 Structures are defined at mesh coordinates too and linked to the points of
-the zones there; a structure installed after the grid has moved starts
+the cells there; a structure installed after the grid has moved starts
 where those points are now. Structure nodes carry their coordinates along
 and the element axes turn with them (the end forces, kept in the element
 axes, turn too); element lengths and stiffnesses stay those of the mesh.
@@ -1250,19 +1252,19 @@ axes, turn too); element lengths and stiffnesses stay those of the mesh.
 [[stage]]
 name = "excavate"
 large_strain = true
-assign = [{ material = "null", range = { group = "tunnel" } }]
+assign = [{ material = "none", region = { group = "tunnel" } }]
 solve = { ratio = 1.0e-5 }
 ```
 
 The stress rate is hypoelastic: an elastic bar stretched in large strain
 carries E ln(L/L₀) (logarithmic strain), and an elastic material loses
 stability at stresses near twice its shear modulus, far above those of
-ground. Interface springs join the same pairs of grid-point copies
+ground. Interface springs join the same pairs of node copies
 throughout, so sliding along an interface should stay small next to the
-zones. In dynamic stages the time step and the quiet boundaries and
+cells. In dynamic stages the time step and the absorbing boundaries and
 pressures that follow a motion keep the geometry of the stage start (give a
-smaller `time_step` when zones will be compressed strongly). Weak planes of
-ubiquitous-joint materials keep their orientation. The factor of safety
+smaller `time_step` when cells will be compressed strongly). Weak planes of
+weak-plane materials keep their orientation. The factor of safety
 needs small strain.
 
 ### Factor of safety
@@ -1295,17 +1297,17 @@ over a block of response steps is not below that of the block before, or
 after 10 blocks. The factor of safety is the largest F tried that reached
 equilibrium; `run.json` lists it with every trial. The stage's result file
 shows the failure: the state of the smallest F without equilibrium, with
-the displacements and plastic zones of the failure mechanism. Later stages
+the displacements and plastic cells of the failure mechanism. Later stages
 continue from the state before the strength reduction. Prescribed
 velocities are not allowed in the model (it could not reach equilibrium).
 
-Ranges select zones (by centroid) or grid points; all given conditions must
-hold: `x`, `y`, `z` intervals `[min, max]`; `group` (zone group);
-`set` (grid-point set from the mesh file); `cylinder = { a, b, radius }`;
+Regions select cells (by centroid) or nodes; all given conditions must
+hold: `x`, `y`, `z` intervals `[min, max]`; `group` (cell group);
+`set` (node set from the mesh file); `cylinder = { a, b, radius }`;
 `sphere = { center, radius }`.
 
 The convergence measure is the average unbalanced-force ratio: the sum of
-unbalanced-force magnitudes over all grid points divided by the sum of the
+unbalanced-force magnitudes over all nodes divided by the sum of the
 magnitudes of all forces acting on them. Velocity-loaded models run for a
 fixed number of steps; the velocity is small enough for a quasi-static
 response when halving it no longer changes the recorded force history.
@@ -1332,7 +1334,7 @@ fn on_stage(name) {
   if name == "servo" { checks = 0; }
 }
 
-// Move the top at a velocity that brings the stress of the top zones to
+// Move the top at a velocity that brings the stress of the top cells to
 // 100 kPa (constrained modulus 1.2e8 Pa, height 4 m, 50 steps per check).
 fn on_check() {
   if stage() != "servo" { return; }
@@ -1358,17 +1360,17 @@ records before the `on_check` of the same step.
 | function | result |
 |----------|--------|
 | `step()`, `stage()`, `time()`, `ratio()` | step number, name of the running stage, time (of transient flow, consolidation, dynamic stages and transient heat conduction), and the unbalanced-force ratio of the last check |
-| `displacement(x, y, z)`, `velocity(x, y, z)`, `position(x, y, z)` | `[x, y, z]` of the grid point nearest to the point, in the mesh's coordinates |
+| `displacement(x, y, z)`, `velocity(x, y, z)`, `position(x, y, z)` | `[x, y, z]` of the node nearest to the point, in the mesh's coordinates |
 | `temperature(x, y, z)`, `pore_pressure(x, y, z)` | the value there |
-| `force(range)` | `[fx, fy, fz]`: sum of the forces on the grid points in the range (at fixed grid points, the reactions) |
-| `stress(range)` | `[xx, yy, zz, xy, yz, zx]`: mean stress of the non-null zones in the range |
-| `fix(range, dof)`, `fix(range, dof, [vx, vy, vz])` | fix components (prescribed velocity per step, or per second in dynamic stages; it replaces a motion there) |
-| `free(range, dof)` | release components |
-| `pressure(range, value)` | normal pressure on the boundary faces whose grid points are all in the range |
+| `force(region)` | `[fx, fy, fz]`: sum of the forces on the nodes in the region (at fixed nodes, the reactions) |
+| `stress(region)` | `[xx, yy, zz, xy, yz, zx]`: mean stress of the non-empty cells in the region |
+| `fix(region, dof)`, `fix(region, dof, [vx, vy, vz])` | fix components (prescribed velocity per step, or per second in dynamic stages; it replaces a motion there) |
+| `free(region, dof)` | release components |
+| `pressure(region, value)` | normal pressure on the boundary faces whose nodes are all in the region |
 | `stop()` | end the running solve: the stage counts as solved (the run reports it as ended by the script) |
 | `print(text)` | write a line to the output of the run |
 
-Ranges are maps with the keys of the model file's ranges, such as
+Regions are maps with the keys of the model file's regions, such as
 `#{ z: [0.0, 0.0] }` or `#{ group: "tunnel" }`, and refer to the mesh's
 coordinates. Changes by the script last like those of stage entries. A
 script's changes in the `on_stage` of a factor-of-safety stage apply to all
@@ -1395,7 +1397,7 @@ functions the solver will call.
 
 `cargo test --release` checks:
 
-- **Elastic column under gravity:** zone stresses and top settlement against
+- **Elastic column under gravity:** cell stresses and top settlement against
   the exact solution, on CPU and GPU (within 0.1%; the CLI run gives 8.1752 mm
   against 8.175 mm exact).
 - **Mohr-Coulomb compression:** unconfined and confined samples level off
@@ -1407,11 +1409,11 @@ functions the solver will call.
   elastic loading, yield and plastic flow.
 - **Restart:** a run continued from a checkpoint matches an uninterrupted
   run bit for bit.
-- **Every zone shape:** hexahedra, tetrahedra, wedges and pyramids match
-  the elastic column; irregular (distorted) zones of every shape carry a
+- **Every cell shape:** hexahedra, tetrahedra, wedges and pyramids match
+  the elastic column; irregular (distorted) cells of every shape carry a
   uniform stress exactly (patch test).
 - **Pressure** on surfaces, **histories** (settlement, base reaction equal
-  to the weight), **free** and **reset_displacement**, ranges (sphere,
+  to the weight), **free** and **reset_displacement**, regions (sphere,
   cylinder, sets, groups), tension cutoff and the dilation angle of the
   plastic flow.
 - **Factor of safety:** a sample under fixed confining and axial pressure
@@ -1423,13 +1425,13 @@ functions the solver will call.
   646.4) and levels off at 369.5 kPa (exact 369.3); on the GPU with
   `--exact` the run equals the CPU bit for bit (the kernels compute sines
   with a series of correctly rounded operations).
-- **Hoek-Brown:** the triaxial sample reaches the envelope in every zone,
+- **Hoek-Brown:** the triaxial sample reaches the envelope in every cell,
   unconfined and confined (−616.3 to −615.7 kPa against −615.7 kPa exact
   at 100 kPa confinement); constants from GSI; CPU and GPU bit for bit.
-- **Ubiquitous joints:** the triaxial sample with a weak plane whose normal
+- **Weak plane:** the triaxial sample with a weak plane whose normal
   is 60° from the axis slips at the strength of a single plane of weakness
   (σ₁ − σ₃ = (cⱼ + σ₃ tan φⱼ) / (cos θ (sin θ − tan φⱼ cos θ))), unconfined and
-  confined (zone stresses −353.9 to −349.1 kPa against −352.6 kPa exact),
+  confined (cell stresses −353.9 to −349.1 kPa against −352.6 kPa exact),
   sliding in the dip direction; CPU and GPU bit for bit.
 - **Modified Cam-clay:** isotropic compression of a normally consolidated
   cube from 100 to 367 kPa follows the normal consolidation line (v within
@@ -1443,11 +1445,11 @@ functions the solver will call.
   strength of each cone, (a − p)/√3 − qφ (a + 2p)/3 = kφ, within 10⁻⁸: the
   compression cone at −646.410 kPa, Mohr-Coulomb's Nφ p + 2c √Nφ, the
   extension cone at −427.846 kPa, and a cone given by qφ and kφ.
-- **Double yield:** slow isotropic compression to 0.75% volumetric strain
-  ends on the hardened cap (zone pressures within 0.03% of the cap pressure
+- **Mohr-Coulomb cap:** slow isotropic compression to 0.75% volumetric strain
+  ends on the hardened cap (cell pressures within 0.03% of the cap pressure
   1 MPa + 2·10⁸ Pa × εᵥᵖ, elastic plus plastic volumetric strain within
   2·10⁻⁵ of the imposed one, no shear yield); in shear it is Mohr-Coulomb.
-- **Finn:** cyclic simple shear of a column of three zones at 100 kPa (21
+- **Byrne:** cyclic simple shear of a column of three cells at 100 kPa (21
   reversals at a shear strain amplitude of 10⁻⁴, in dynamic stages): held at
   constant volume, the compaction is that of Byrne's formula half cycle by
   half cycle within 10⁻⁹ (εvd = 4.153·10⁻⁴ for C1 = 1) and the mean
@@ -1464,7 +1466,7 @@ functions the solver will call.
   gravity and a load, solved and then creeping with an adapting step, gives
   identical results on 1 and 3 ranks, after a restart during the creep stage
   and on the GPU (`--exact`).
-- **Pore water:** a 10 m column with a water table at mid-zone carries the
+- **Pore water:** a 10 m column with a water table at mid-cell carries the
   dry weight above and the saturated weight below (total vertical stresses
   within 0.3 Pa of the exact values, hydrostatic pore pressures, and
   effective horizontal stresses ν/(1 − ν) of the vertical); a triaxial
@@ -1478,7 +1480,7 @@ functions the solver will call.
   column drained at the top matches the series solution within 0.01% of
   the applied pressure; unconfined flow through a rectangular dam with a
   seepage face conserves the water and has 0.59% less than the exact
-  discharge K (h₁² − h₂²) / (2L) with 0.25 m zones (1.2% with 0.5 m zones);
+  discharge K (h₁² − h₂²) / (2L) with 0.25 m cells (1.2% with 0.5 m cells);
   results equal on 1 and 3 ranks and on CPU and GPU, bit for bit.
 - **Wells and recharge:** water injected at the base of a column drained at
   the top, and recharge onto the top of a column drained at the base, give
@@ -1491,8 +1493,8 @@ functions the solver will call.
   vertical stresses carry the weight of the soil and its water within
   0.04%. Steady infiltration of 2·10⁻⁷ m/s onto a column with the water table at
   its base follows the steady Richards equation, integrated independently,
-  with the error of upstream weighting halving with the zone size (5.6% and
-  2.9% of the far pressure at 0.25 and 0.125 m zones). Transient drainage
+  with the error of upstream weighting halving with the cell size (5.6% and
+  2.9% of the far pressure at 0.25 and 0.125 m cells). Transient drainage
   with partial recharge is equal on 1 and 3 ranks and on the GPU.
 - **Undrained loading and consolidation:** isotropic undrained loading
   raises the pore pressure by Skempton's B = M / (K + M) (83 333.333 Pa
@@ -1502,21 +1504,21 @@ functions the solver will call.
   within 0.06%); results equal on 1 and 3 ranks and on CPU and GPU, bit
   for bit.
 - **Dynamic analysis:** a shear pulse entering a 10 m column through a
-  quiet base doubles at the free surface (0.019859 against 0.02 m/s, at
+  absorbing base doubles at the free surface (0.019859 against 0.02 m/s, at
   H / Cs plus half the pulse) and leaves through the base (afterwards below
   0.4% of the peak); free vibration after a base pulse has the column's
   period 4H / Cs (0.4005 s) and, with 5% Rayleigh damping, the logarithmic
   decrement 2πξ / √(1 − ξ²) within 1%; a column in equilibrium under
-  gravity stays at rest on a quiet base, and a pressure pulse sends a
+  gravity stays at rest on an absorbing base, and a pressure pulse sends a
   compression wave of particle velocity p / (ρ Cp) (within 0.33%); CPU and
   GPU, and 1 and 3 ranks, bit for bit. Undrained, a pressure pulse in a
   saturated column travels at the undrained speed (arrival within one
   time step) with particle velocity p / (ρ Cp) (within 3 × 10⁻⁴) and pore
   pressure p (Kw / n) / (K + 4G/3 + Kw / n) (within 5 × 10⁻⁴), and leaves
-  through a quiet base with rollers (afterwards below 6 × 10⁻⁴ of the
+  through an absorbing base with rollers (afterwards below 6 × 10⁻⁴ of the
   peak); CPU and GPU, and 1 and 3 ranks, bit for bit. A layered site under
   gravity (a 10 m wide plane-strain slice) with free-field sides, shaken
-  through a quiet base by a shear and compression pulse, moves as the
+  through an absorbing base by a shear and compression pulse, moves as the
   one-dimensional columns of the same layers at the middle and at the
   sides (within 1.4 × 10⁻⁶ of the peaks), where rollers instead hold the
   sides still; CPU and GPU, and 1 and 3 ranks, bit for bit.
@@ -1537,8 +1539,8 @@ functions the solver will call.
   bit. With large sliding, a block pressed by 100 kPa onto a base carries
   the pressure (within 10⁻⁶) and, pushed by 2.5 m (beyond its own length
   of 2 m), slides with every contact point at σn tan φ (within 10⁻⁹); a
-  block of a separate grid (a Gmsh mesh without shared grid points, half a
-  zone along) falls onto the base and rests on it with its weight (within
+  block of a separate grid (a Gmsh mesh without shared nodes, half a
+  cell along) falls onto the base and rests on it with its weight (within
   10⁻⁶) and gaps of −σn / kn; both give the same results on 1 and 3 ranks
   and on CPU and GPU, and the sliding block after a restart, bit for bit.
 - **Structural elements:** a cantilever beam under a tip load deflects by
@@ -1580,7 +1582,7 @@ functions the solver will call.
   results on 1, 2 and 3 ranks, on CPU and GPU, and after a restart, bit for
   bit.
 - **Heat:** a 10 m bar whose end is held at 100° follows 100 erfc(x / 2√(κt))
-  (largest error 0.014° with 0.1 m zones); steady conduction through two
+  (largest error 0.014° with 0.1 m cells); steady conduction through two
   layers to a convective face, and from an applied heat flux, has the exact
   piecewise linear temperatures (within 10⁻⁶); a uniform heat source warms
   an insulated block by q t / (ρ c), which then carries −3 K α ΔT when held
@@ -1605,7 +1607,7 @@ functions the solver will call.
 - **Initial stresses:** a two-layer column under gravity, initialized from
   the weight of the ground above with K0, is in equilibrium at the first
   check (displacements below 1 nm) with unchanged stresses.
-- **Stability** of very flat zones (aspect ratio 40).
+- **Stability** of very flat cells (aspect ratio 40).
 - **Ranks:** results on 2, 3, 5 and 8 ranks (and from partition files)
   equal one rank bit for bit, with excavation, pressure and plasticity.
 - **Command line and interface:** exit codes, stopping by signal and by
@@ -1614,10 +1616,10 @@ functions the solver will call.
   addressed to other host names); edits of model files that keep their
   comments and layout (values, new sections and stages, arrays growing to
   one element per line, removal and reordering, refusal of bad edits), and
-  previews of unsaved models with ranges (counts of selected zones and grid
-  points, hidden null zones, errors as messages). The builder was also
+  previews of unsaved models with regions (counts of selected cells and
+  nodes, hidden empty cells, errors as messages). The builder was also
   checked in a headless browser (Chromium): editing a material and a stage,
-  showing ranges and fixities, starting a new model, saving and running it,
+  showing regions and fixities, starting a new model, saving and running it,
   and showing structures and interfaces with their results. Interface and
   structure files of a two-rank run carry the column's weight across the
   interface (within 2%) and compression in a cable.
@@ -1628,36 +1630,36 @@ functions the solver will call.
   graceful shutdown. It was also checked with the official MCP TypeScript
   SDK client (1.32.3) on both transports.
 - **Drawn meshes:** a quarter of a thick-walled cylinder (radii 1 and 10)
-  drawn as blocks with circular sides and graded zones, under external
+  drawn as blocks with circular sides and graded cells, under external
   pressure in plane strain, closes its bore by the Lamé solution within
-  3.3% with 8 × 8 zones per block and 0.48% with 16 × 16; blocks share the
-  grid points of common sides, sides split differently are refused,
-  unused points are left out, blocks drawn either way round give zones of
-  positive volume, and circular sides put their grid points on the circle
-  with zones growing by the ratio. The sketch was checked in a headless
+  3.3% with 8 × 8 cells per block and 0.48% with 16 × 16; blocks share the
+  nodes of common sides, sides split differently are refused,
+  unused points are left out, blocks drawn either way round give cells of
+  positive volume, and circular sides put their nodes on the circle
+  with cells growing by the ratio. The sketch was checked in a headless
   browser (Chromium): adding, dragging and deleting points, zooming,
-  drawing a block, fixing its zones after the reported mismatch of a
+  drawing a block, fixing its cells after the reported mismatch of a
   shared side, the 3D preview of the new mesh, and switching the mesh type.
-- **Zone decompositions** and **mesh partitioning** (balance, shared grid-point
-  lists, brick parts equal to the split mesh).
+- **Cell decompositions** and **mesh partitioning** (balance, shared node
+  lists, box parts equal to the split mesh).
 
 MPI runs with 3, 4 and 8 ranks, on CPUs and GPUs (`--exact`), equal one
 rank bit for bit.
 
 The slope of `examples/slope/` (10 m high at 45°, c = 10 kPa, φ = 30°) has
 a factor of safety of 1.222 by Bishop's simplified method (circular slip
-surfaces). Strength reduction gives 1.281 with the example's 1 m zones and
-1.227 with 0.5 m zones.
+surfaces). Strength reduction gives 1.281 with the example's 1 m cells and
+1.227 with 0.5 m cells.
 
 ## Design
 
 ```
-kernels/physics.h   zone and grid-point physics, shared by CPU and GPU
+kernels/physics.h   cell and node physics, shared by CPU and GPU
 kernels/gpu.cu      GPU entry points (compiled at run time with NVRTC)
 kernels/cpu.cpp     CPU entry points (compiled with the crate)
 src/solver.rs       stages, step loop, convergence, histories, checkpoints
 src/script.rs       model scripts (Rhai)
-src/partition.rs    mesh parts, ghost zones, and the assembly at shared grid points
+src/partition.rs    mesh parts, ghost cells, and the assembly at shared nodes
 src/sketch.rs       meshes drawn as a cross-section of blocks and extruded
 src/contact.rs      contacts of interfaces with large sliding
 src/structure.rs    structural elements (lines and surfaces)
@@ -1670,16 +1672,16 @@ ui/                 web interface (React, three.js, CodeMirror, uPlot)
 desktop/            native desktop window (Tauri)
 ```
 
-Every step, one GPU thread per zone computes strain increments, stresses and
-corner forces; a second kernel adds the corner forces at each grid point in a
+Every step, one GPU thread per cell computes strain increments, stresses and
+corner forces; a second kernel adds the corner forces at each node in a
 fixed order (no atomic operations, so results do not change between runs);
 a third updates velocities and displacements. Arithmetic is in double
 precision.
 
-Double-precision speed differs strongly between GPUs: data-center GPUs
-(A100, H100) are much faster at it than workstation GPUs (RTX A6000).
+Double-precision speed differs strongly between GPUs: data-center GPUs are
+much faster at it than workstation and consumer GPUs.
 
 ## Not yet included
 
 Drawn meshes are extrusions of a cross-section; other three-dimensional
-geometry comes from the brick generator or from Gmsh.
+geometry comes from the box generator or from Gmsh.
