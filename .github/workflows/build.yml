@@ -1,0 +1,70 @@
+name: build
+
+# Builds and tests on Linux, macOS and Windows. A pushed tag such as v0.1.0
+# also publishes the programs as a GitHub release.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Ubuntu runner, so the program also runs on Linux
+          # systems with older C libraries.
+          - { name: linux-x86_64, os: ubuntu-22.04, exe: vistrum }
+          - { name: macos-arm64, os: macos-latest, exe: vistrum }
+          - { name: windows-x86_64, os: windows-latest, exe: vistrum.exe }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Web interface
+        working-directory: ui
+        run: npm ci && npm run build
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --release --locked
+      - name: Test
+        run: cargo test --release --locked
+      - name: Package
+        shell: bash
+        run: |
+          dir=vistrum-${{ matrix.name }}
+          mkdir "$dir"
+          cp "target/release/${{ matrix.exe }}" README.md LICENSE logo.svg "$dir/"
+          cp -r examples "$dir/"
+          if [ "$RUNNER_OS" = Windows ]; then 7z a "$dir.zip" "$dir"; else tar czf "$dir.tar.gz" "$dir"; fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vistrum-${{ matrix.name }}
+          path: vistrum-${{ matrix.name }}.*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" vistrum-*
+          --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes

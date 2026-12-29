@@ -31,6 +31,9 @@ struct Assets;
 pub struct ServerConfig {
     pub root: PathBuf,
     pub addr: SocketAddr,
+    /// Refuse requests not addressed to localhost or a loopback address,
+    /// whatever the listening address (always so on a loopback address).
+    pub localhost_only: bool,
     /// Command prefix for runs with several ranks (`{n}` is the rank
     /// count), such as an MPI launcher; empty: ranks run as threads.
     pub launcher: String,
@@ -189,7 +192,7 @@ pub async fn serve_on(listener: tokio::net::TcpListener, cfg: ServerConfig) -> R
         .fallback(static_file)
         .with_state(app.clone());
     let addr = listener.local_addr()?;
-    let router = if addr.ip().is_loopback() {
+    let router = if addr.ip().is_loopback() || cfg.localhost_only {
         router.layer(axum::middleware::from_fn(local_host_only))
     } else {
         router

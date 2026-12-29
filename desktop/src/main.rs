@@ -43,6 +43,7 @@ fn main() {
     let cfg = vistrum::server::ServerConfig {
         root: project_dir(),
         addr,
+        localhost_only: true,
         launcher: "mpirun -np {n}".into(),
         solver: solver_path(),
     };

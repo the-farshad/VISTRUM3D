@@ -22,6 +22,11 @@ const SOURCE: &str = concat!(
 const BLOCK: u32 = 256;
 
 pub fn device_count() -> Result<usize> {
+    // cudarc panics on first use when it cannot load the driver library.
+    anyhow::ensure!(
+        unsafe { cudarc::driver::sys::is_culib_present() },
+        "CUDA driver not found"
+    );
     Ok(CudaContext::device_count().context("CUDA driver not available")? as usize)
 }
 
@@ -209,6 +214,10 @@ impl CudaDevice {
         let ctx = CudaContext::new(ordinal).with_context(|| format!("opening GPU {ordinal}"))?;
         let (maj, min) = ctx.compute_capability()?;
         let name = format!("GPU {ordinal}: {} (compute {maj}.{min})", ctx.name()?);
+        anyhow::ensure!(
+            unsafe { cudarc::nvrtc::sys::is_culib_present() },
+            "NVRTC library not found (part of the CUDA toolkit)"
+        );
         let opts = CompileOptions {
             options: vec![format!("--gpu-architecture=compute_{maj}{min}")],
             fmad: Some(!exact),

@@ -100,6 +100,11 @@ enum Cmd {
         host: std::net::IpAddr,
         #[arg(long, default_value_t = 8080)]
         port: u16,
+        /// Accept only requests addressed to localhost or a loopback address,
+        /// as on a loopback address, also when listening on another one (in
+        /// a container whose port is published on the host's loopback address).
+        #[arg(long)]
+        localhost_only: bool,
         /// Command prefix for runs with more than one rank, {n} = ranks
         /// (for example "mpirun -np {n}" with an MPI build). Default: ranks
         /// run as threads of one process.
@@ -393,12 +398,14 @@ fn run() -> Result<ExitCode> {
             root,
             host,
             port,
+            localhost_only,
             launcher,
         } => {
             let solver = std::env::current_exe()?;
             let cfg = vistrum::server::ServerConfig {
                 root,
                 addr: (host, port).into(),
+                localhost_only,
                 launcher,
                 solver,
             };

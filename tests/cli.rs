@@ -83,6 +83,7 @@ fn exit_codes_report_the_outcome() {
 }
 
 #[test]
+#[cfg(unix)] // SIGTERM is a POSIX signal
 fn sigterm_stops_gracefully_and_the_run_resumes() {
     let d = workdir("stop");
     std::fs::write(d.join("long.toml"), column(80, "{ ratio = 1.0e-9 }")).unwrap();
@@ -144,9 +145,14 @@ mod server {
     }
 
     fn start(root: &Path) -> Server {
+        start_with(root, &[])
+    }
+
+    fn start_with(root: &Path, args: &[&str]) -> Server {
         let mut child = Command::new(EXE)
             .args(["serve", "--port", "0", "--root"])
             .arg(root)
+            .args(args)
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
@@ -160,7 +166,8 @@ mod server {
             .nth(1)
             .and_then(|s| s.split('/').next())
             .expect("server address")
-            .to_string();
+            // A server on every address is reached through the loopback one.
+            .replace("0.0.0.0", "127.0.0.1");
         Server { child, addr }
     }
 
@@ -296,6 +303,17 @@ mod server {
         assert_eq!(wait_job(&s, id), "stopped");
         let run = json(&s, "GET", "/api/run?path=long_out", "");
         assert_eq!(run["stages"][0]["converged"], false);
+    }
+
+    #[test]
+    fn localhost_only_checks_the_host_on_any_address() {
+        let d = workdir("localhost_only");
+        let open = start_with(&d, &["--host", "0.0.0.0"]);
+        assert_eq!(http(&open, "GET", "/api/tree", "", Some("attacker.example:80")).0, 200);
+        let s = start_with(&d, &["--host", "0.0.0.0", "--localhost-only"]);
+        assert_eq!(http(&s, "GET", "/api/tree", "", Some("attacker.example:80")).0, 403);
+        assert_eq!(http(&s, "GET", "/api/tree", "", Some("localhost:8080")).0, 200);
+        assert_eq!(http(&s, "GET", "/api/tree", "", Some("127.0.0.1:8080")).0, 200);
     }
 
     #[test]

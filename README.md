@@ -124,6 +124,54 @@ export LIBCLANG_PATH=/usr/lib/llvm-<version>/lib
 export BINDGEN_EXTRA_CLANG_ARGS="-I/usr/lib/gcc/x86_64-linux-gnu/<version>/include"
 ```
 
+### Prebuilt programs
+
+The [releases](https://github.com/the-farshad/VISTRUM3D/releases) have the
+program for Linux (x86-64), macOS (Apple silicon) and Windows (x86-64),
+with the web interface built in and the examples. Unpack it and run
+`vistrum` from a terminal. macOS refuses downloaded programs that are not
+signed; allow it once with:
+
+```sh
+xattr -d com.apple.quarantine vistrum
+```
+
+### macOS
+
+Macs have no NVIDIA GPU, so runs use the CPU (all its cores). To build:
+
+```sh
+xcode-select --install                                           # C++ compiler
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # Rust
+brew install node                                                # Node.js, or from nodejs.org
+git clone https://github.com/the-farshad/VISTRUM3D.git && cd VISTRUM3D
+(cd ui && npm ci && npm run build)
+cargo build --release
+target/release/vistrum serve --root examples   # then open http://127.0.0.1:8080/
+```
+
+### Docker
+
+The image holds the program with the web interface and NVRTC, and serves
+the interface for the directory mounted at `/work`:
+
+```sh
+docker build -t vistrum .
+docker run --rm -p 127.0.0.1:8080:8080 -v "$PWD/examples:/work" vistrum
+# then open http://127.0.0.1:8080/
+```
+
+- **GPUs:** on Linux with the NVIDIA Container Toolkit, add `--gpus all`
+  (or `--gpus device=1` for one GPU); the NVIDIA driver must be version
+  575 or newer (CUDA 12.9). Without a GPU, runs use the CPU.
+- **Docker Desktop (macOS, Windows):** containers run in a virtual machine,
+  on the CPU only, with the cores and memory set in Docker Desktop.
+- **File owner:** on Linux, add `--user "$(id -u):$(id -g)"` so the results
+  belong to you rather than to root.
+- **Other commands:** `docker run --rm -v "$PWD:/work" vistrum run
+  model.toml --device cpu`, or for MCP clients
+  `docker run -i --rm -v "$PWD:/work" vistrum mcp --root /work`.
+
 ## Running
 
 ```sh
@@ -254,6 +302,14 @@ SSH tunnel; it only accepts local connections by default:
 ```sh
 ssh -L 8080:127.0.0.1:8080 user@cluster   # then open http://127.0.0.1:8080/
 ```
+
+On a loopback address the server also refuses requests addressed to other
+host names, so that web pages cannot reach it by pointing their own domain
+name at this computer. `--host 0.0.0.0` accepts connections from other
+computers by any name; with `--localhost-only` the server listens on any
+address but keeps refusing such requests. The Docker image uses it,
+because a container must listen on all its addresses for its published
+port.
 
 ### Desktop app
 
@@ -1613,7 +1669,8 @@ functions the solver will call.
 - **Command line and interface:** exit codes, stopping by signal and by
   stop file and resuming, and the web API (files, checks, runs, results,
   surfaces, stopping, refusal of paths outside the project and of requests
-  addressed to other host names); edits of model files that keep their
+  addressed to other host names, also on all addresses with
+  `--localhost-only`); edits of model files that keep their
   comments and layout (values, new sections and stages, arrays growing to
   one element per line, removal and reordering, refusal of bad edits), and
   previews of unsaved models with regions (counts of selected cells and
