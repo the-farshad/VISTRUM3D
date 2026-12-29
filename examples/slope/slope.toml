@@ -1,0 +1,56 @@
+# Mohr-Coulomb slope under gravity, on a Gmsh hexahedral mesh, and its
+# factor of safety by strength reduction.
+# Physical volumes of the mesh become zone groups ("soil"); physical
+# surfaces become grid-point sets used for the boundary conditions.
+title = "Slope under gravity"
+
+[mesh]
+type = "gmsh"
+file = "slope.msh"
+
+[settings]
+gravity = [0.0, 0.0, -9.81]
+
+[[material]]
+name = "soil-elastic"
+model = "elastic"
+density = 2000.0
+young = 1.0e8
+poisson = 0.3
+
+[[material]]
+name = "soil"
+model = "mohr-coulomb"
+density = 2000.0
+young = 1.0e8
+poisson = 0.3
+cohesion = 1.0e4
+friction = 30.0
+dilation = 0.0
+tension = 1.0e4
+
+[history]
+interval = 200
+points = [[15.0, 0.0, 20.0], [25.0, 0.0, 10.0]]
+
+[[stage]]
+name = "elastic"
+assign = [{ material = "soil-elastic", range = { group = "soil" } }]
+fix = [
+  { range = { set = "base" }, dof = "xyz" },
+  { range = { set = "left" }, dof = "x" },
+  { range = { set = "right" }, dof = "x" },
+  { range = { set = "front" }, dof = "y" },
+  { range = { set = "back" }, dof = "y" },
+]
+solve = { ratio = 1.0e-5 }
+
+[[stage]]
+name = "plastic"
+assign = [{ material = "soil", range = { group = "soil" } }]
+reset_displacement = true
+solve = { ratio = 1.0e-5, max_steps = 100000 }
+
+[[stage]]
+name = "safety"
+factor_of_safety = {}

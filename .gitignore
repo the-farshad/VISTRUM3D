@@ -1,0 +1,6 @@
+/target
+*_out/
+/ui/node_modules
+/ui/dist
+/desktop/target
+/desktop/gen

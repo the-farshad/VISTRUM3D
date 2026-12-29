@@ -1,0 +1,67 @@
+# Circular tunnel excavated in Mohr-Coulomb rock (plane strain slice).
+# Stage 1 brings the model to equilibrium under gravity with elastic
+# properties, stage 2 switches to Mohr-Coulomb, and stage 3 removes the
+# tunnel zones (null material) and solves for the new equilibrium.
+#
+# The tunnel follows the zone edges of a regular brick mesh, so its outline
+# is stepped; use a Gmsh mesh for a smooth opening.
+title = "Tunnel excavation"
+
+[mesh]
+type = "brick"
+origin = [0.0, 0.0, 0.0]
+size = [40.0, 0.5, 40.0]
+zones = [80, 1, 80]
+
+[settings]
+gravity = [0.0, 0.0, -9.81]
+
+[[group]]
+name = "tunnel"
+range = { cylinder = { a = [20.0, -1.0, 20.0], b = [20.0, 1.5, 20.0], radius = 3.0 } }
+
+[[material]]
+name = "rock-elastic"
+model = "elastic"
+density = 2500.0
+young = 2.0e9
+poisson = 0.3
+
+[[material]]
+name = "rock"
+model = "mohr-coulomb"
+density = 2500.0
+young = 2.0e9
+poisson = 0.3
+cohesion = 1.5e5
+friction = 30.0
+dilation = 0.0
+tension = 5.0e4
+
+[history]
+interval = 200
+points = [[20.0, 0.0, 23.0], [23.0, 0.0, 20.0], [20.0, 0.0, 17.0]]
+
+[[stage]]
+name = "initial"
+assign = [{ material = "rock-elastic" }]
+fix = [
+  { range = { z = [0.0, 0.0] }, dof = "xyz" },
+  { range = { x = [0.0, 0.0] }, dof = "x" },
+  { range = { x = [40.0, 40.0] }, dof = "x" },
+  { range = { y = [0.0, 0.0] }, dof = "y" },
+  { range = { y = [0.5, 0.5] }, dof = "y" },
+]
+solve = { ratio = 1.0e-5 }
+
+[[stage]]
+name = "plastic"
+assign = [{ material = "rock" }]
+reset_displacement = true
+solve = { ratio = 1.0e-5 }
+
+[[stage]]
+name = "excavate"
+assign = [{ material = "null", range = { group = "tunnel" } }]
+reset_displacement = true
+solve = { ratio = 1.0e-5, max_steps = 60000 }
