@@ -1,7 +1,7 @@
 # VISTRUM3D: the solver, the web interface and the MCP server in one image.
 #
 #   docker build -t vistrum .
-#   docker run --rm -p 127.0.0.1:8080:8080 -v "$PWD:/work" vistrum
+#   docker run --rm --init -p 127.0.0.1:8080:8080 -v "$PWD:/work" vistrum
 #
 # GPU runs (Linux with the NVIDIA Container Toolkit): add `--gpus all`.
 

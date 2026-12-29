@@ -52,6 +52,23 @@ jobs:
           name: vistrum-${{ matrix.name }}
           path: vistrum-${{ matrix.name }}.*
 
+  docker:
+    name: docker-${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, os: ubuntu-24.04 }
+          # arm64 is also the image Docker Desktop builds on Apple silicon.
+          - { arch: arm64, os: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the image
+        run: docker build -t vistrum .
+      - name: Run an example
+        run: docker run --rm --init -v "$PWD/examples:/work" vistrum run column.toml --device cpu
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build

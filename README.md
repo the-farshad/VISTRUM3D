@@ -157,20 +157,23 @@ the interface for the directory mounted at `/work`:
 
 ```sh
 docker build -t vistrum .
-docker run --rm -p 127.0.0.1:8080:8080 -v "$PWD/examples:/work" vistrum
+docker run --rm --init -p 127.0.0.1:8080:8080 -v "$PWD/examples:/work" vistrum
 # then open http://127.0.0.1:8080/
 ```
 
 - **GPUs:** on Linux with the NVIDIA Container Toolkit, add `--gpus all`
   (or `--gpus device=1` for one GPU); the NVIDIA driver must be version
   575 or newer (CUDA 12.9). Without a GPU, runs use the CPU.
+- **Stopping:** with `--init`, Ctrl+C and `docker stop` end the container at
+  once; without it the program is the container's first process, which
+  ignores Ctrl+C.
 - **Docker Desktop (macOS, Windows):** containers run in a virtual machine,
   on the CPU only, with the cores and memory set in Docker Desktop.
 - **File owner:** on Linux, add `--user "$(id -u):$(id -g)"` so the results
   belong to you rather than to root.
-- **Other commands:** `docker run --rm -v "$PWD:/work" vistrum run
+- **Other commands:** `docker run --rm --init -v "$PWD:/work" vistrum run
   model.toml --device cpu`, or for MCP clients
-  `docker run -i --rm -v "$PWD:/work" vistrum mcp --root /work`.
+  `docker run -i --rm --init -v "$PWD:/work" vistrum mcp --root /work`.
 
 ## Running
 
