@@ -145,12 +145,12 @@ mod server {
     }
 
     fn start(root: &Path) -> Server {
-        start_with(root, &[])
+        start_with(root, &["--port", "0"])
     }
 
     fn start_with(root: &Path, args: &[&str]) -> Server {
         let mut child = Command::new(EXE)
-            .args(["serve", "--port", "0", "--root"])
+            .args(["serve", "--root"])
             .arg(root)
             .args(args)
             .stdout(Stdio::piped())
@@ -166,8 +166,7 @@ mod server {
             .nth(1)
             .and_then(|s| s.split('/').next())
             .expect("server address")
-            // A server on every address is reached through the loopback one.
-            .replace("0.0.0.0", "127.0.0.1");
+            .to_string();
         Server { child, addr }
     }
 
@@ -308,12 +307,31 @@ mod server {
     #[test]
     fn localhost_only_checks_the_host_on_any_address() {
         let d = workdir("localhost_only");
-        let open = start_with(&d, &["--host", "0.0.0.0"]);
+        let open = start_with(&d, &["--port", "0", "--host", "0.0.0.0"]);
         assert_eq!(http(&open, "GET", "/api/tree", "", Some("attacker.example:80")).0, 200);
-        let s = start_with(&d, &["--host", "0.0.0.0", "--localhost-only"]);
+        let s = start_with(&d, &["--port", "0", "--host", "0.0.0.0", "--localhost-only"]);
+        // The printed address opens on this computer and passes the check.
+        assert!(s.addr.starts_with("127.0.0.1:"), "{}", s.addr);
+        assert_eq!(http(&s, "GET", "/api/tree", "", None).0, 200);
         assert_eq!(http(&s, "GET", "/api/tree", "", Some("attacker.example:80")).0, 403);
         assert_eq!(http(&s, "GET", "/api/tree", "", Some("localhost:8080")).0, 200);
-        assert_eq!(http(&s, "GET", "/api/tree", "", Some("127.0.0.1:8080")).0, 200);
+    }
+
+    #[test]
+    fn a_busy_port_moves_to_the_next_free_one() {
+        let d = workdir("busy_port");
+        // A taken port with room above it.
+        let (_taken, port) = loop {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let p = l.local_addr().unwrap().port();
+            if p < 65000 {
+                break (l, p);
+            }
+        };
+        let s = start_with(&d, &["--port", &port.to_string()]);
+        let got: u16 = s.addr.rsplit(':').next().unwrap().parse().unwrap();
+        assert!(got > port && got <= port + 100, "port {port} taken, got {got}");
+        assert_eq!(http(&s, "GET", "/api/tree", "", None).0, 200);
     }
 
     #[test]

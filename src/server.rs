@@ -163,10 +163,28 @@ impl App {
     }
 }
 
+/// Further ports tried when the requested one is in use.
+const PORT_TRIES: u16 = 100;
+
 pub async fn serve(cfg: ServerConfig) -> Result<()> {
-    let listener = tokio::net::TcpListener::bind(cfg.addr)
-        .await
-        .with_context(|| format!("binding {}", cfg.addr))?;
+    let mut addr = cfg.addr;
+    let listener = loop {
+        match tokio::net::TcpListener::bind(addr).await {
+            Ok(l) => break l,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AddrInUse
+                    && addr.port() != 0
+                    && addr.port() - cfg.addr.port() < PORT_TRIES
+                    && addr.port() < u16::MAX =>
+            {
+                addr.set_port(addr.port() + 1)
+            }
+            Err(e) => return Err(e).with_context(|| format!("binding {addr}")),
+        }
+    };
+    if addr.port() != cfg.addr.port() {
+        eprintln!("note: port {} is in use; using {}", cfg.addr.port(), addr.port());
+    }
     serve_on(listener, cfg).await
 }
 
@@ -197,8 +215,17 @@ pub async fn serve_on(listener: tokio::net::TcpListener, cfg: ServerConfig) -> R
     } else {
         router
     };
+    // On all addresses, show the loopback one: it opens on this computer
+    // and passes the Host check.
+    let mut url = addr;
+    if addr.ip().is_unspecified() {
+        url.set_ip(match addr.ip() {
+            std::net::IpAddr::V4(_) => std::net::Ipv4Addr::LOCALHOST.into(),
+            std::net::IpAddr::V6(_) => std::net::Ipv6Addr::LOCALHOST.into(),
+        });
+    }
     println!(
-        "VISTRUM3D user interface: http://{addr}/  (project root {})",
+        "VISTRUM3D user interface: http://{url}/  (project root {})",
         app.root.display()
     );
     axum::serve(listener, router).await?;

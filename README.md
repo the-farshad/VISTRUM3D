@@ -147,22 +147,31 @@ brew install node                                                # Node.js, or f
 git clone https://github.com/the-farshad/VISTRUM3D.git && cd VISTRUM3D
 (cd ui && npm ci && npm run build)
 cargo build --release
-target/release/vistrum serve --root examples   # then open http://127.0.0.1:8080/
+target/release/vistrum serve --root examples   # then open the address it prints
 ```
 
 ### Docker
 
 The image holds the program with the web interface and NVRTC, and serves
-the interface for the directory mounted at `/work`:
+the interface for the directory mounted at `/work`. `docker-serve.sh`
+(macOS and Linux) starts it for a folder on the first free port from 8080
+and passes further options to `docker run`:
 
 ```sh
 docker build -t vistrum .
+./docker-serve.sh examples      # then open the address it prints
+```
+
+By hand, for example on Windows (if port 8080 is in use, change the first
+8080 and open that port rather than the printed one):
+
+```sh
 docker run --rm --init -p 127.0.0.1:8080:8080 -v "$PWD/examples:/work" vistrum
-# then open http://127.0.0.1:8080/
 ```
 
 - **GPUs:** on Linux with the NVIDIA Container Toolkit, add `--gpus all`
-  (or `--gpus device=1` for one GPU); the NVIDIA driver must be version
+  (or `--gpus device=1` for one GPU), for example
+  `./docker-serve.sh examples --gpus all`; the NVIDIA driver must be version
   575 or newer (CUDA 12.9). Without a GPU, runs use the CPU.
 - **Stopping:** with `--init`, Ctrl+C and `docker stop` end the container at
   once; without it the program is the container's first process, which
@@ -254,6 +263,9 @@ building the whole mesh (a box model of any size is checked in a moment).
 vistrum serve --root path/to/project      # then open http://127.0.0.1:8080/
 ```
 
+The server uses port 8080, or the next free port when that one is in use
+(up to 100 further), and prints the address to open.
+
 The interface lists the model files and runs in the project directory and
 provides:
 
@@ -300,7 +312,8 @@ surface, so it opens results of tens of millions of cells (20 million cells
 in about 8 seconds).
 
 On a cluster, start `vistrum serve` on the cluster and open it through an
-SSH tunnel; it only accepts local connections by default:
+SSH tunnel to the port it prints; it only accepts local connections by
+default:
 
 ```sh
 ssh -L 8080:127.0.0.1:8080 user@cluster   # then open http://127.0.0.1:8080/
@@ -345,8 +358,8 @@ read results. Two ways to connect:
   `vistrum mcp --root /path/to/project`.
   When the client disconnects, runs it started are stopped gracefully
   (results and checkpoints are written).
-- **HTTP:** while `vistrum serve` runs, its MCP endpoint is
-  `http://127.0.0.1:8080/mcp`. Runs started by a client then also appear in
+- **HTTP:** while `vistrum serve` runs, its MCP endpoint is `/mcp` at the
+  address it prints, such as `http://127.0.0.1:8080/mcp`. Runs started by a client then also appear in
   the web interface, and keep running when the client disconnects. On a
   cluster, reach it through the same SSH tunnel as the interface.
 
@@ -1673,7 +1686,7 @@ functions the solver will call.
   stop file and resuming, and the web API (files, checks, runs, results,
   surfaces, stopping, refusal of paths outside the project and of requests
   addressed to other host names, also on all addresses with
-  `--localhost-only`); edits of model files that keep their
+  `--localhost-only`; the next free port when the port is in use); edits of model files that keep their
   comments and layout (values, new sections and stages, arrays growing to
   one element per line, removal and reordering, refusal of bad edits), and
   previews of unsaved models with regions (counts of selected cells and
